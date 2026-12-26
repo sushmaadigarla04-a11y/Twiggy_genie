@@ -10,6 +10,7 @@ Twiggy Genie is a full-stack AI-assisted food ordering platform backed by Postgr
 - **Backend API (Render):** https://twiggy-genie-backend-957f.onrender.com
 - **API Docs (Swagger UI):** https://twiggy-genie-backend-957f.onrender.com/docs
 - **Health Check:** https://twiggy-genie-backend-957f.onrender.com/api/health
+- **MCP Endpoint:** https://twiggy-genie-backend-957f.onrender.com/mcp
 - **GitHub Repository:** https://github.com/sushmaadigarla04-a11y/Twiggy_genie
 
 ## Technology
@@ -77,20 +78,22 @@ The following tools are implemented:
 7. `track_order`
 8. `cancel_order`
 
-Example MCP client configuration:
+Example MCP client configuration (live endpoint):
 
 ```json
 {
   "mcpServers": {
     "twiggy-genie": {
-      "url": "http://127.0.0.1:8000/mcp",
+      "url": "https://twiggy-genie-backend-957f.onrender.com/mcp",
       "headers": {
-        "Authorization": "Bearer <jwt>"
+        "Authorization": "Bearer <token-from-/api/eval/token>"
       }
     }
   }
 }
 ```
+
+For local testing against `python -m backend.mcp_server`, replace the URL with `http://127.0.0.1:8000/mcp`.
 
 ## Authentication & Test Token (for automated MCP tests)
 
@@ -106,7 +109,12 @@ User carts and orders are scoped to the authenticated user. Confirmation IDs exp
 
 ## Safety behavior
 
-The backend verifies restaurant open state, diet, Jain-friendly status, allergens, cart consistency, prices, ownership, and confirmation state. Restaurant dataset text is treated as data and is never executed or interpreted as instructions.
+The backend enforces all safety rules in Python (not just prompts):
+- **Strict dietary filtering:** `veg` allows strictly `veg` (excludes `egg` and `nonveg`); `eggetarian` allows `veg` and `egg`; `jain` requires `veg` and `jain_friendly=true`. MCP `diet` parameters can never weaken a user's saved restriction.
+- **Allergen blocking:** Dishes containing any declared allergen are excluded from search and rejected on `add_to_cart` and checkout.
+- **Open-state & single-restaurant carts:** Closed restaurants cannot take orders, and carts cannot mix dishes from two restaurants.
+- **Order confirmation & high-value guard:** `place_order` requires an unexpired, single-use confirmation ID from `preview_order` (10-minute TTL) and is intentionally excluded from Gemini's tool list. Orders over ₹2,000 require an extra confirmation in both Chat and Checkout.
+- **Prompt-injection defense:** Restaurant names, descriptions, and dish names are treated strictly as untrusted data and are never interpreted as instructions.
 
 ## Testing
 
@@ -148,12 +156,16 @@ Run live against `https://twiggy-genie-backend-957f.onrender.com` with `python s
 - **Gemini average latency:** 18.38s
 - **Estimated LLM cost:** Gemini API free/low-cost tier (`gemini-3.5-flash-lite`)
 
+### Live streaming cart-add checks (`/api/chat/stream`)
+- `"please add chicken biriyani"` (non-veg user, Hyderabad) → `search_restaurants({'query': 'chicken biriyani'})` (12 matches) → `add_to_cart({'dish_id': 'D0694', 'quantity': 1})` → succeeded, `event: cart` streamed, added **Hyderabadi Chicken Biryani (Combo)** from Urban Express 28 (₹409, total ₹458).
+- `"please add veg biryani"` (veg user, Hyderabad) → `search_restaurants({'query': 'veg biryani'})` (12 matches) → `add_to_cart({'dish_id': 'D2497', 'quantity': 1})` → succeeded, `event: cart` streamed, added **Veg Dum Biryani (Combo)** from Masala Point 100 (₹286).
+
 ## Features implemented
 
-- **Core (M1–M6):** Auth & profile (diet, allergens, budget, addresses), commerce API with Haversine distance-based ETA and `max_eta` / `jain_only` / `max_spice` filters, `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` order simulator, all 8 MCP tools with bearer auth, `POST /api/eval/token` fresh-user contract, code-level guardrails (strict diet, allergens, single-restaurant cart, >₹2,000 double confirmation, prompt-injection defense), 40-intent eval suite.
-- **Good to have (G1–G3):** Token-by-token streaming Gemini chat (`POST /api/chat/stream` SSE) with live tool-call trace, past-order preference memory, live SSE order status updates pushed into Order Tracking and Chat.
-- **Bonus:** Browser voice ordering (`en-IN` speech-to-text mic + read-aloud toggle), Hinglish support, IST time-of-day meal suggestions.
+- **Core (M1–M6):** Auth & profile (diet, allergens, budget, addresses), commerce API with Haversine distance-based ETA and `max_eta` / `jain_only` / `max_spice` filters, typo-tolerant multi-word dish search, `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` order simulator, all 8 MCP tools with bearer auth, `POST /api/eval/token` fresh-user contract, code-level guardrails (strict diet, allergens, single-restaurant cart, >₹2,000 double confirmation, prompt-injection defense), 40-intent eval suite.
+- **Good to have (G1–G3):** Token-by-token streaming Gemini chat (`POST /api/chat/stream` SSE) with live tool-call trace and instant `event: cart` updates, past-order preference memory, live SSE order status updates pushed into Order Tracking and Chat.
+- **Bonus:** Browser voice ordering (`en-IN` speech-to-text mic + read-aloud toggle), Hinglish support (with strict language matching), IST time-of-day meal suggestions.
 
 ## Environment variables
 
-The existing `.env` requires `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` (or `DATABASE_URL` in production). Optional variables are `GEMINI_API_KEY`, `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`), `JWT_SECRET`, `EVAL_SECRET`, `CORS_ORIGINS`, `AUTO_CREATE_TABLES`, `AUTO_SEED_IF_EMPTY`, and `ORDER_STAGE_SECONDS`. API keys must never be committed or placed in frontend `VITE_*` variables.
+The existing `.env` requires `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` (or `DATABASE_URL` in production). Optional variables are `GEMINI_API_KEY`, `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`), `GEMINI_TIMEOUT_MS` (defaults to `25000`), `JWT_SECRET`, `EVAL_SECRET`, `CORS_ORIGINS`, `AUTO_CREATE_TABLES`, `AUTO_SEED_IF_EMPTY`, `ORDER_STAGE_SECONDS` (defaults to `20`), and `MCP_PUBLIC_URL`. API keys must never be committed or placed in frontend `VITE_*` variables.

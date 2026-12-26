@@ -66,7 +66,7 @@ Configure these environment variables in Render's private environment settings:
 | `AUTO_CREATE_TABLES` | `false`; production schema is managed by Alembic |
 | `AUTO_SEED_IF_EMPTY` | `true` (default) to populate an empty catalog once without deleting existing rows, or `false` to disable |
 | `GEMINI_API_KEY` | Google AI Studio API key to enable Gemini chat on `/api/chat` (private backend env only) |
-| `GEMINI_MODEL` | Optional model override (defaults to `gemini-helium`) |
+| `GEMINI_MODEL` | Optional model override (defaults to `gemini-3.5-flash-lite`) |
 
 Never use `*` for `CORS_ORIGINS` while credentials are enabled. Add each Vercel preview origin explicitly if previews need API access.
 
@@ -113,7 +113,7 @@ Use the origin only, without a trailing slash or API path. `VITE_API_BASE_URL` i
 
 ## Gemini API status
 
-Gemini is integrated in `backend/gemini_agent.py` using the official `google-genai` SDK and the Interactions API (`gemini-helium` by default, configurable via `GEMINI_MODEL`). Store `GEMINI_API_KEY` only in Render's private backend environment settings — never in Vercel or any `VITE_*` variable. If `GEMINI_API_KEY` is unset or an API call fails, `/api/chat` falls back cleanly to deterministic logic. Check `https://twiggy-genie-backend-957f.onrender.com/api/health` to confirm `"ai": {"enabled": true, "provider": "gemini"}`.
+Gemini is integrated in `backend/gemini_agent.py` using the official `google-genai` SDK and the Interactions API (`gemini-3.5-flash-lite` by default, configurable via `GEMINI_MODEL`). Store `GEMINI_API_KEY` only in Render's private backend environment settings — never in Vercel or any `VITE_*` variable. If `GEMINI_API_KEY` is unset or an API call fails, `/api/chat` falls back cleanly to deterministic logic. Check `https://twiggy-genie-backend-957f.onrender.com/api/health` to confirm `"ai": {"enabled": true, "provider": "gemini"}`.
 
 ## Local development and verification
 
