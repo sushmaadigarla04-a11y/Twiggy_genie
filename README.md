@@ -121,6 +121,7 @@ The backend enforces all safety rules in Python (not just prompts):
 ```powershell
 python -m pytest backend\tests -q
 python scripts\evaluate.py
+python scripts\evaluate.py --base-url https://twiggy-genie-backend-957f.onrender.com --gemini-sample 5
 npm.cmd --prefix frontend run build
 ```
 
@@ -156,9 +157,14 @@ Run live against `https://twiggy-genie-backend-957f.onrender.com` with `python s
 - **Gemini average latency:** 18.38s
 - **Estimated LLM cost:** Gemini API free/low-cost tier (`gemini-3.5-flash-lite`)
 
-### Live streaming cart-add checks (`/api/chat/stream`)
-- `"please add chicken biriyani"` (non-veg user, Hyderabad) → `search_restaurants({'query': 'chicken biriyani'})` (12 matches) → `add_to_cart({'dish_id': 'D0694', 'quantity': 1})` → succeeded, `event: cart` streamed, added **Hyderabadi Chicken Biryani (Combo)** from Urban Express 28 (₹409, total ₹458).
-- `"please add veg biryani"` (veg user, Hyderabad) → `search_restaurants({'query': 'veg biryani'})` (12 matches) → `add_to_cart({'dish_id': 'D2497', 'quantity': 1})` → succeeded, `event: cart` streamed, added **Veg Dum Biryani (Combo)** from Masala Point 100 (₹286).
+### Latest live end-to-end checks
+- **Full backend & MCP E2E audit:** **`23 / 23` passed** (health + Gemini, 120 restaurants, `R001` 25-dish menu, fresh eval tokens, profile & addresses, strict `veg`/peanut/closed-restaurant/single-restaurant guards, preview with restaurant/city/ETA, fake confirmation rejected, single-use confirmation enforced, `PLACED → ACCEPTED → CANCELLED`, and all 8 MCP tools).
+- **2-turn restaurant-first ordering (`/api/chat/stream`):**
+  - Turn 1 (`"order chicken biryani"`, non-veg, Hyderabad) → `search_restaurants` (`12` results), showed available restaurants with price/spice/ETA **without** adding to cart yet.
+  - Turn 2 (`"the first one, please order it"`) → `add_to_cart` → `preview_order` showing **`From Urban Express 28 · Hyderabad · ~22 min`** (Total ₹321).
+- **Unavailable dish handling (`/api/chat/stream`):** `"order chicken fry"` → `search_restaurants({'query': 'chicken fry'})` (`0` results) → `search_restaurants({'query': 'chicken'})` (`12` results) → clearly reported **`Chicken fry is not currently available`** and suggested deduplicated chicken alternatives.
+- **Direct instant preview:** Clicking **Review order** in Chat re-syncs `/api/cart` and calls MCP `preview_order` directly without waiting on Gemini.
+- **Frontend browser audit (`/`, `/restaurants`, `/restaurants/R001`, `/about`):** `0` console errors, `0` failed requests, `0` broken images (`66 / 66` loaded), and `0` horizontal overflow.
 
 ## Features implemented
 
