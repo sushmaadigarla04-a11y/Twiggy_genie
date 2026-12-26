@@ -33,7 +33,7 @@ GEMINI_TOOLS: List[Dict[str, Any]] = [
                 },
                 "query": {
                     "type": "string",
-                    "description": "Dish or restaurant name keyword ONLY (e.g. 'dosa', 'biryani', 'paneer', 'pav bhaji'). Do NOT put adjectives like 'spicy' or 'veg' here.",
+                    "description": "Dish or restaurant name keyword ONLY (e.g. 'dosa', 'biryani', 'paneer', 'pav bhaji'). Do NOT put adjectives like 'spicy' or 'veg', and leave EMPTY when filtering by cuisine (e.g. for desserts, set cuisine='Desserts' and omit query).",
                 },
                 "budget": {
                     "type": "number",
