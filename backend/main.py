@@ -923,17 +923,8 @@ def _fallback_chat(payload: ChatIn, user: User, db: Session):
     return {"reply": "Here are safe options that match your preferences:", "options": options, "tool_calls": trace, "provider": "fallback"}
 
 
-def _safe_error_summary(exc: Exception) -> str:
-    msg = str(exc)
-    key = (os.getenv("GEMINI_API_KEY") or "").strip()
-    if key:
-        msg = msg.replace(key, "[REDACTED]")
-    return f"{type(exc).__name__}: {msg[:240]}"
-
-
 @app.post("/api/chat")
 def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    fallback_reason = None
     if is_gemini_configured():
         handlers = _build_chat_tool_handlers(db, user)
         try:
@@ -945,13 +936,9 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
                 tool_handlers=handlers,
                 previous_interaction_id=payload.previous_interaction_id,
             )
-        except Exception as exc:
-            fallback_reason = _safe_error_summary(exc)
+        except Exception:
             logging.getLogger(__name__).exception("Gemini chat failed; falling back to deterministic assistant")
-    res = _fallback_chat(payload, user, db)
-    if fallback_reason:
-        res["fallback_reason"] = fallback_reason
-    return res
+    return _fallback_chat(payload, user, db)
 
 
 @app.post("/api/chat/stream")
@@ -961,7 +948,6 @@ def chat_stream(payload: ChatIn, user: User = Depends(current_user), db: Session
 
     def event_stream():
         stream_db = SessionLocal()
-        fallback_reason = None
         try:
             stream_user = stream_db.get(User, user_id)
             if not stream_user:
@@ -980,12 +966,9 @@ def chat_stream(payload: ChatIn, user: User = Depends(current_user), db: Session
                     ):
                         yield f"event: {ev['event']}\ndata: {_json.dumps(ev['data'], default=str)}\n\n"
                     return
-                except Exception as exc:
-                    fallback_reason = _safe_error_summary(exc)
+                except Exception:
                     logging.getLogger(__name__).exception("Streaming Gemini chat failed; falling back")
             fallback = _fallback_chat(payload, stream_user, stream_db)
-            if fallback_reason:
-                fallback["fallback_reason"] = fallback_reason
             for t in fallback.get("tool_calls") or []:
                 yield f"event: tool\ndata: {_json.dumps(t, default=str)}\n\n"
             yield f"event: delta\ndata: {_json.dumps({'text': fallback['reply']})}\n\n"

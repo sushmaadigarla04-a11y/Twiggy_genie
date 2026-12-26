@@ -33,7 +33,7 @@ GEMINI_TOOLS: List[Dict[str, Any]] = [
                 },
                 "query": {
                     "type": "string",
-                    "description": "Keyword to match against dish name or restaurant name.",
+                    "description": "Dish or restaurant name keyword ONLY (e.g. 'dosa', 'biryani', 'paneer', 'pav bhaji'). Do NOT put adjectives like 'spicy' or 'veg' here.",
                 },
                 "budget": {
                     "type": "number",
@@ -224,8 +224,9 @@ def _build_system_instruction(user_profile: Dict[str, Any]) -> str:
         "Only recommend dishes returned by the tools.\n"
         "3. When a request is ambiguous (e.g. 'order something' or 'I am hungry' with no dish/cuisine/budget), "
         "ask ONE brief clarifying question (you may suggest 1–2 ideas fitting the current meal time) before adding anything to the cart.\n"
-        "4. Language: Understand English, Hindi, and Hinglish seamlessly (e.g. 'kuch spicy veg under 300 batao, peanuts mat dalna', 'do masala dosa add karo', 'mera order kahan hai'). "
-        "Reply in the same language style the user writes in (English or light natural Hinglish).\n"
+        "4. Language: Understand English, Hindi, and Hinglish seamlessly. "
+        "Match the user's language strictly: if the user writes in English, reply strictly in English; "
+        "if the user writes in Hindi/Hinglish, reply naturally in Hinglish.\n"
         "5. Never claim an order has been placed. When the user wants to checkout or place an order, "
         "call `preview_order` and ask them to review and click Confirm in the order preview card. "
         "If the order total exceeds ₹2,000, explicitly remind them that an extra confirmation is required.\n"
