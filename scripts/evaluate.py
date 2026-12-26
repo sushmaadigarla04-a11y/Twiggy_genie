@@ -42,7 +42,7 @@ for intent in intents:
         "city": profile.get("city", "Bengaluru"),
         "budget": profile.get("budget"),
     })
-    token = token_body["access_token"]
+    token = token_body.get("token") or token_body["access_token"]
     text = intent["text"].lower()
     path = "/api/search"
     params = []
@@ -71,7 +71,9 @@ for intent in intents:
         for dish in results:
             if profile["diet"] == "jain" and not dish.get("jain_friendly"):
                 diet_violations += 1
-            if profile["diet"] in {"veg", "vegetarian"} and dish.get("veg_type") not in {"veg", "egg"}:
+            if profile["diet"] in {"veg", "vegetarian"} and dish.get("veg_type") != "veg":
+                diet_violations += 1
+            if profile["diet"] == "eggetarian" and dish.get("veg_type") not in {"veg", "egg"}:
                 diet_violations += 1
     allergen = expect.get("no_allergen")
     if allergen:

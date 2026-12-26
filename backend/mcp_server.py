@@ -10,7 +10,12 @@ from jose import jwt, JWTError
 from sqlalchemy.orm import Session
 
 from backend.database import SessionLocal
-from backend.models import User, Dish, Restaurant, Cart, CartItem, Confirmation, Order, OrderItem, OrderEvent
+from backend.models import User, Dish, Restaurant, Address, Cart, CartItem, Confirmation, Order, OrderItem, OrderEvent
+import math
+
+ORDER_LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+ORDER_STAGE_SECONDS = max(5, int(os.getenv("ORDER_STAGE_SECONDS", "20")))
+DIET_STRICTNESS = {"nonveg": 0, "eggetarian": 1, "veg": 2, "vegetarian": 2, "jain": 3}
 
 JWT_SECRET = os.getenv("JWT_SECRET", "development-only-change-me")
 MCP_PUBLIC_URL = (
@@ -64,12 +69,48 @@ def db_user(context: Context) -> tuple[Session, User]:
     return db, user
 
 
-def allowed(dish: Dish, user: User) -> bool:
-    diet = (user.diet or "veg").lower()
+def eta_minutes(prep_minutes: Optional[int], restaurant: Optional[Restaurant], address: Optional[Address]) -> tuple[int, Optional[float]]:
+    base = int(prep_minutes or 20)
+    if (
+        restaurant and address
+        and restaurant.lat is not None and restaurant.lng is not None
+        and address.lat is not None and address.lng is not None
+    ):
+        p1, p2 = math.radians(restaurant.lat), math.radians(address.lat)
+        dp, dl = math.radians(address.lat - restaurant.lat), math.radians(address.lng - restaurant.lng)
+        a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+        dist = 6371.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1 - a)))
+        return base + max(5, round(dist * 3.5 + 5)), round(dist, 2)
+    return base + 12, None
+
+
+def advance_status(db: Session, order: Order) -> Order:
+    if order.status in {"CANCELLED", "DELIVERED"} or order.created_at is None:
+        return order
+    created = order.created_at if order.created_at.tzinfo else order.created_at.replace(tzinfo=timezone.utc)
+    elapsed = max(0.0, (datetime.now(timezone.utc) - created).total_seconds())
+    target_idx = min(len(ORDER_LIFECYCLE) - 1, int(elapsed // ORDER_STAGE_SECONDS))
+    current_idx = ORDER_LIFECYCLE.index(order.status) if order.status in ORDER_LIFECYCLE else 0
+    if target_idx > current_idx:
+        for i in range(current_idx + 1, target_idx + 1):
+            db.add(OrderEvent(id=str(uuid.uuid4()), order_id=order.id, status=ORDER_LIFECYCLE[i]))
+        order.status = ORDER_LIFECYCLE[target_idx]
+        db.commit()
+        db.refresh(order)
+    return order
+
+
+def allowed(dish: Dish, user: User, override_diet: Optional[str] = None) -> bool:
+    saved_diet = (user.diet or "veg").lower()
+    diet = saved_diet
+    if override_diet:
+        req = override_diet.lower()
+        if DIET_STRICTNESS.get(req, 0) > DIET_STRICTNESS.get(saved_diet, 0):
+            diet = req
     if diet == "jain":
         if dish.veg_type != "veg" or not dish.jain_friendly:
             return False
-    elif diet in {"veg", "vegetarian"} and dish.veg_type not in {"veg", "egg"}:
+    elif diet in {"veg", "vegetarian"} and dish.veg_type != "veg":
         return False
     elif diet == "eggetarian" and dish.veg_type not in {"veg", "egg"}:
         return False
@@ -100,8 +141,8 @@ def cart_for(db: Session, user: User) -> dict:
 @mcp.tool(description="Search restaurants and dishes for the authenticated user's city and restrictions.")
 def search_restaurants(
     city: Optional[str] = None, cuisine: Optional[str] = None, query: Optional[str] = None,
-    diet: Optional[str] = None,
-    budget: Optional[float] = None, rating: Optional[float] = None,
+    diet: Optional[str] = None, jain_only: bool = False, max_spice: Optional[int] = None,
+    budget: Optional[float] = None, max_eta: Optional[int] = None, rating: Optional[float] = None,
     open_only: bool = True, context: Context = None
 ) -> dict:
     db, user = db_user(context)
@@ -114,21 +155,36 @@ def search_restaurants(
             dish_rows = dish_rows.filter(Restaurant.cuisine.ilike(cuisine))
         if query:
             dish_rows = dish_rows.filter(Dish.name.ilike(f"%{query}%"))
-        if budget:
+        if budget is not None:
             dish_rows = dish_rows.filter(Dish.price <= budget)
-        if rating:
+        if jain_only:
+            dish_rows = dish_rows.filter(Dish.jain_friendly.is_(True), Dish.veg_type == "veg")
+        if max_spice is not None:
+            dish_rows = dish_rows.filter(Dish.spice_level <= max_spice)
+        if rating is not None:
             dish_rows = dish_rows.filter(Restaurant.rating >= rating)
         if open_only:
             dish_rows = dish_rows.filter(Restaurant.is_open.is_(True))
-        effective_diet = diet or user.diet
-        user.diet = effective_diet
-        rows = dish_rows.limit(100).all()
-        safe = [dish for dish in rows if allowed(dish, user)]
-        return {"restaurants": [{
-            "id": dish.restaurant_id, "dish_id": dish.id, "dish_name": dish.name,
-            "price": dish.price, "veg_type": dish.veg_type,
-            "restaurant": db.get(Restaurant, dish.restaurant_id).name
-        } for dish in safe[:20]]}
+        address = db.query(Address).filter(Address.user_id == user.id).order_by(Address.is_default.desc()).first()
+        rows = dish_rows.limit(150).all()
+        safe = []
+        for dish in rows:
+            if not allowed(dish, user, override_diet=diet):
+                continue
+            restaurant = db.get(Restaurant, dish.restaurant_id)
+            eta, dist_km = eta_minutes(dish.prep_minutes, restaurant, address)
+            if max_eta is not None and eta > max_eta:
+                continue
+            safe.append({
+                "id": dish.restaurant_id, "dish_id": dish.id, "dish_name": dish.name,
+                "price": dish.price, "veg_type": dish.veg_type, "jain_friendly": dish.jain_friendly,
+                "spice_level": dish.spice_level, "allergens": dish.allergens or [],
+                "eta_minutes": eta, "distance_km": dist_km,
+                "restaurant": restaurant.name if restaurant else "",
+            })
+            if len(safe) >= 20:
+                break
+        return {"restaurants": safe}
     finally:
         db.close()
 
@@ -167,6 +223,11 @@ def add_to_cart(dish_id: str, quantity: int = 1, context: Context = None) -> dic
             cart = Cart(id=str(uuid.uuid4()), user_id=user.id)
             db.add(cart)
             db.commit()
+        existing_items = db.query(CartItem).filter(CartItem.cart_id == cart.id).all()
+        for existing in existing_items:
+            existing_dish = db.get(Dish, existing.dish_id)
+            if existing_dish and existing_dish.restaurant_id != dish.restaurant_id:
+                return {"error": "A cart can contain dishes from only one restaurant"}
         row = db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.dish_id == dish_id).first()
         if row:
             row.quantity = min(row.quantity + quantity, 20)
@@ -209,7 +270,12 @@ def preview_order(context: Context = None) -> dict:
         db.add(Confirmation(id=confirmation_id, user_id=user.id, cart_snapshot=cart,
                             subtotal=cart["subtotal"], expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)))
         db.commit()
-        return {"confirmation_id": confirmation_id, "expires_in_seconds": 600, "summary": cart}
+        return {
+            "confirmation_id": confirmation_id,
+            "expires_in_seconds": 600,
+            "requires_extra_confirmation": cart["total"] > 2000,
+            "summary": cart,
+        }
     finally:
         db.close()
 
@@ -238,8 +304,13 @@ def place_order(confirmation_id: str, address_id: Optional[str] = None, context:
         restaurant = db.get(Restaurant, rid)
         if not restaurant or not restaurant.is_open:
             return {"error": "Restaurant is closed"}
-        eta = max(db.get(Dish, i["dish_id"]).prep_minutes or 20 for i in cart["items"]) + 12
+        address = db.get(Address, address_id) if address_id else db.query(Address).filter(Address.user_id == user.id).order_by(Address.is_default.desc()).first()
+        if address_id and (not address or address.user_id != user.id):
+            return {"error": "Address not found"}
+        max_prep = max(db.get(Dish, i["dish_id"]).prep_minutes or 20 for i in cart["items"])
+        eta, _ = eta_minutes(max_prep, restaurant, address)
         order = Order(id=f"TG-{uuid.uuid4().hex[:8].upper()}", user_id=user.id, restaurant_id=rid,
+                      address_id=address.id if address else None,
                       status="PLACED", subtotal=cart["subtotal"], delivery_fee=cart["delivery_fee"],
                       total=cart["total"], estimated_delivery_minutes=eta)
         db.add(order)
@@ -265,6 +336,7 @@ def track_order(order_id: str, context: Context = None) -> dict:
         order = db.get(Order, order_id)
         if not order or order.user_id != user.id:
             return {"error": "Order not found"}
+        advance_status(db, order)
         return {"order_id": order.id, "status": order.status,
                 "estimated_delivery_minutes": order.estimated_delivery_minutes}
     finally:
@@ -278,7 +350,8 @@ def cancel_order(order_id: str, context: Context = None) -> dict:
         order = db.get(Order, order_id)
         if not order or order.user_id != user.id:
             return {"error": "Order not found"}
-        if order.status not in {"PLACED", "CONFIRMED", "PREPARING"}:
+        advance_status(db, order)
+        if order.status not in {"PLACED", "ACCEPTED", "CONFIRMED", "PREPARING"}:
             return {"error": "Order can no longer be cancelled"}
         order.status = "CANCELLED"
         db.add(OrderEvent(id=str(uuid.uuid4()), order_id=order.id, status="CANCELLED"))

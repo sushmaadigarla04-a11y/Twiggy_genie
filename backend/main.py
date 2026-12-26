@@ -136,10 +136,89 @@ def get_cart(db: Session, user: User):
     return cart
 
 
+ORDER_LIFECYCLE = ["PLACED", "ACCEPTED", "PREPARING", "OUT_FOR_DELIVERY", "DELIVERED"]
+ORDER_STAGE_SECONDS = max(5, int(os.getenv("ORDER_STAGE_SECONDS", "20")))
+
+
+def haversine_km(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    radius = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return radius * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1 - a)))
+
+
+def compute_eta_minutes(prep_minutes: Optional[int], restaurant: Optional[Restaurant], address: Optional[Address]) -> tuple[int, Optional[float]]:
+    base_prep = int(prep_minutes or 20)
+    if (
+        restaurant and address
+        and restaurant.lat is not None and restaurant.lng is not None
+        and address.lat is not None and address.lng is not None
+    ):
+        dist = haversine_km(restaurant.lat, restaurant.lng, address.lat, address.lng)
+        travel = max(5, round(dist * 3.5 + 5))
+        return base_prep + travel, round(dist, 2)
+    return base_prep + 12, None
+
+
+def default_address_for(db: Session, user: User) -> Optional[Address]:
+    return (
+        db.query(Address)
+        .filter(Address.user_id == user.id)
+        .order_by(Address.is_default.desc())
+        .first()
+    )
+
+
+def advance_order_status(db: Session, order: Order) -> Order:
+    if order.status in {"CANCELLED", "DELIVERED"}:
+        return order
+    created = order.created_at
+    if created is None:
+        return order
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    elapsed = max(0.0, (datetime.now(timezone.utc) - created).total_seconds())
+    target_index = min(len(ORDER_LIFECYCLE) - 1, int(elapsed // ORDER_STAGE_SECONDS))
+    current_index = ORDER_LIFECYCLE.index(order.status) if order.status in ORDER_LIFECYCLE else 0
+    if target_index > current_index:
+        for step_index in range(current_index + 1, target_index + 1):
+            next_status = ORDER_LIFECYCLE[step_index]
+            db.add(OrderEvent(id=str(uuid.uuid4()), order_id=order.id, status=next_status))
+        order.status = ORDER_LIFECYCLE[target_index]
+        db.commit()
+        db.refresh(order)
+    return order
+
+
+def user_order_preferences(db: Session, user: User) -> dict:
+    orders = (
+        db.query(Order)
+        .filter(Order.user_id == user.id, Order.status != "CANCELLED")
+        .order_by(Order.created_at.desc())
+        .limit(10)
+        .all()
+    )
+    if not orders:
+        return {}
+    restaurant_counts: dict[str, int] = {}
+    dish_counts: dict[str, int] = {}
+    for order in orders:
+        restaurant = db.get(Restaurant, order.restaurant_id)
+        if restaurant:
+            restaurant_counts[restaurant.name] = restaurant_counts.get(restaurant.name, 0) + 1
+        for item in order.items:
+            dish_counts[item.name] = dish_counts.get(item.name, 0) + item.quantity
+    fav_restaurants = sorted(restaurant_counts, key=restaurant_counts.get, reverse=True)[:3]
+    fav_dishes = sorted(dish_counts, key=dish_counts.get, reverse=True)[:5]
+    return {"favorite_restaurants": fav_restaurants, "usual_dishes": fav_dishes}
+
+
 def diet_allowed(dish: Dish, diet: str):
     diet = (diet or "veg").lower()
     if diet in {"veg", "vegetarian"}:
-        return dish.veg_type in {"veg", "egg"}
+        return dish.veg_type == "veg"
     if diet == "jain":
         return dish.veg_type == "veg" and bool(dish.jain_friendly)
     if diet == "eggetarian":
@@ -259,19 +338,21 @@ def update_profile(payload: ProfileIn, user: User = Depends(current_user), db: S
 
 @app.post("/api/eval/token")
 def eval_token(payload: EvalProfileIn, db: Session = Depends(get_db)):
-    user = db.query(User).filter(User.email == "eval@twiggy.local").first()
-    if not user:
-        user = User(
-            id=str(uuid.uuid4()), name="Evaluation User", email="eval@twiggy.local",
-            password_hash=pbkdf2_sha256.hash(uuid.uuid4().hex),
-            city=payload.city, diet=payload.diet, allergens=payload.allergens, budget=payload.budget
-        )
-        db.add(user)
-    else:
-        user.city, user.diet, user.allergens, user.budget = payload.city, payload.diet, payload.allergens, payload.budget
+    user = User(
+        id=str(uuid.uuid4()),
+        name="Evaluation User",
+        email=f"eval-{uuid.uuid4().hex}@twiggy.local",
+        password_hash=pbkdf2_sha256.hash(uuid.uuid4().hex),
+        city=payload.city,
+        diet=payload.diet,
+        allergens=payload.allergens,
+        budget=payload.budget,
+    )
+    db.add(user)
     db.commit()
     db.refresh(user)
-    return {"access_token": create_token(user.id), "token_type": "bearer", "user": profile_payload(user)}
+    tok = create_token(user.id)
+    return {"token": tok, "access_token": tok, "token_type": "bearer", "user": profile_payload(user)}
 
 
 @app.get("/api/profile/addresses")
@@ -351,7 +432,8 @@ def restaurant_menu(restaurant_id: str, category: Optional[str] = None, db: Sess
 @app.get("/api/search")
 def search(
     q: Optional[str] = None, city: Optional[str] = None, cuisine: Optional[str] = None,
-    veg: Optional[bool] = None, max_price: Optional[float] = None, rating: Optional[float] = None,
+    veg: Optional[bool] = None, jain_only: bool = False, max_spice: Optional[int] = None,
+    max_price: Optional[float] = None, max_eta: Optional[int] = None, rating: Optional[float] = None,
     open_only: bool = False, db: Session = Depends(get_db), user: User = Depends(current_user),
 ):
     query = db.query(Dish).join(Restaurant, Dish.restaurant_id == Restaurant.id)
@@ -363,14 +445,31 @@ def search(
         query = query.filter(or_(func.lower(Dish.name).contains(q.lower()), func.lower(Restaurant.name).contains(q.lower())))
     if veg:
         query = query.filter(Dish.veg_type == "veg")
-    if max_price:
+    if jain_only:
+        query = query.filter(Dish.jain_friendly.is_(True), Dish.veg_type == "veg")
+    if max_spice is not None:
+        query = query.filter(Dish.spice_level <= max_spice)
+    if max_price is not None:
         query = query.filter(Dish.price <= max_price)
-    if rating:
+    if rating is not None:
         query = query.filter(Dish.rating >= rating)
     if open_only:
         query = query.filter(Restaurant.is_open.is_(True))
-    rows = query.limit(100).all()
-    return [dish for dish in rows if diet_allowed(dish, user.diet) and allergen_allowed(dish, user.allergens or [])]
+    address = default_address_for(db, user)
+    rows = query.limit(150).all()
+    results = []
+    for dish in rows:
+        if not (diet_allowed(dish, user.diet) and allergen_allowed(dish, user.allergens or [])):
+            continue
+        restaurant = db.get(Restaurant, dish.restaurant_id)
+        eta, distance_km = compute_eta_minutes(dish.prep_minutes, restaurant, address)
+        if max_eta is not None and eta > max_eta:
+            continue
+        payload = {col.name: getattr(dish, col.name) for col in Dish.__table__.columns}
+        payload["eta_minutes"] = eta
+        payload["distance_km"] = distance_km
+        results.append(payload)
+    return results
 
 
 @app.get("/api/cart")
@@ -380,8 +479,13 @@ def view_cart(user: User = Depends(current_user), db: Session = Depends(get_db))
 
 @app.post("/api/cart/items")
 def add_cart_item(payload: CartItemIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
-    dish, _ = validate_dish(db, payload.dish_id, user)
+    dish, restaurant = validate_dish(db, payload.dish_id, user)
     cart = get_cart(db, user)
+    existing_items = db.query(CartItem).filter(CartItem.cart_id == cart.id).all()
+    for item in existing_items:
+        existing_dish = db.get(Dish, item.dish_id)
+        if existing_dish and existing_dish.restaurant_id != restaurant.id:
+            raise HTTPException(400, "A cart can contain dishes from only one restaurant. Clear your cart first to switch restaurants.")
     row = db.query(CartItem).filter(CartItem.cart_id == cart.id, CartItem.dish_id == dish.id).first()
     if row:
         row.quantity = min(row.quantity + payload.quantity, 20)
@@ -445,7 +549,12 @@ def order_preview(user: User = Depends(current_user), db: Session = Depends(get_
     )
     db.add(row)
     db.commit()
-    return {"confirmation_id": confirmation_id, "expires_in_seconds": 600, "summary": cart}
+    return {
+        "confirmation_id": confirmation_id,
+        "expires_in_seconds": 600,
+        "requires_extra_confirmation": cart["total"] > 2000,
+        "summary": cart,
+    }
 
 
 @app.post("/api/orders")
@@ -473,7 +582,8 @@ def place_order(
     else:
         address = db.query(Address).filter(Address.user_id == user.id, Address.is_default.is_(True)).first()
     restaurant = db.get(Restaurant, restaurant_id)
-    eta = max((item["preparation_minutes"] for item in cart["items"]), default=20) + 12
+    max_prep = max((item["preparation_minutes"] for item in cart["items"]), default=20)
+    eta, _ = compute_eta_minutes(max_prep, restaurant, address)
     order = Order(
         id=f"TG-{uuid.uuid4().hex[:8].upper()}", user_id=user.id, restaurant_id=restaurant_id,
         address_id=address.id if address else None, status="PLACED",
@@ -512,6 +622,8 @@ def order_payload(db: Session, order: Order):
 @app.get("/api/orders")
 def list_orders(user: User = Depends(current_user), db: Session = Depends(get_db)):
     rows = db.query(Order).filter(Order.user_id == user.id).order_by(Order.created_at.desc()).all()
+    for row in rows:
+        advance_order_status(db, row)
     return [order_payload(db, row) for row in rows]
 
 
@@ -520,6 +632,23 @@ def get_order(order_id: str, user: User = Depends(current_user), db: Session = D
     order = db.get(Order, order_id)
     if not order or order.user_id != user.id:
         raise HTTPException(404, "Order not found")
+    advance_order_status(db, order)
+    return order_payload(db, order)
+
+
+@app.post("/api/orders/{order_id}/advance")
+def advance_order(order_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    order = db.get(Order, order_id)
+    if not order or order.user_id != user.id:
+        raise HTTPException(404, "Order not found")
+    if order.status in {"CANCELLED", "DELIVERED"}:
+        return order_payload(db, order)
+    idx = ORDER_LIFECYCLE.index(order.status) if order.status in ORDER_LIFECYCLE else 0
+    if idx < len(ORDER_LIFECYCLE) - 1:
+        order.status = ORDER_LIFECYCLE[idx + 1]
+        db.add(OrderEvent(id=str(uuid.uuid4()), order_id=order.id, status=order.status))
+        db.commit()
+        db.refresh(order)
     return order_payload(db, order)
 
 
@@ -528,7 +657,8 @@ def cancel_order(order_id: str, user: User = Depends(current_user), db: Session 
     order = db.get(Order, order_id)
     if not order or order.user_id != user.id:
         raise HTTPException(404, "Order not found")
-    if order.status not in {"PLACED", "CONFIRMED", "PREPARING"}:
+    advance_order_status(db, order)
+    if order.status not in {"PLACED", "ACCEPTED", "CONFIRMED", "PREPARING"}:
         raise HTTPException(400, "Order can no longer be cancelled")
     order.status = "CANCELLED"
     db.add(OrderEvent(id=str(uuid.uuid4()), order_id=order.id, status="CANCELLED"))
@@ -542,18 +672,36 @@ def track_order(order_id: str, user: User = Depends(current_user), db: Session =
     order = db.get(Order, order_id)
     if not order or order.user_id != user.id:
         raise HTTPException(404, "Order not found")
+    advance_order_status(db, order)
     return {"order_id": order.id, "status": order.status, "estimated_delivery_minutes": order.estimated_delivery_minutes}
 
 
 @app.get("/api/orders/{order_id}/stream")
 def stream_order(order_id: str, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    import time as _time
     order = db.get(Order, order_id)
     if not order or order.user_id != user.id:
         raise HTTPException(404, "Order not found")
+    order_id_val = order.id
 
     def events():
-        status = order.status
-        yield f"data: {status}\n\n"
+        last_status = None
+        for _ in range(30):
+            stream_db = SessionLocal()
+            try:
+                current = stream_db.get(Order, order_id_val)
+                if not current:
+                    break
+                advance_order_status(stream_db, current)
+                status = current.status
+            finally:
+                stream_db.close()
+            if status != last_status:
+                yield f"data: {status}\n\n"
+                last_status = status
+            if status in {"DELIVERED", "CANCELLED"}:
+                break
+            _time.sleep(2)
         yield "event: done\ndata: complete\n\n"
 
     return StreamingResponse(events(), media_type="text/event-stream")
@@ -569,6 +717,8 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
             budget = args.get("budget")
             jain_only = bool(args.get("jain_only"))
             max_spice = args.get("max_spice")
+            max_eta = args.get("max_eta")
+            address = default_address_for(db, user)
             query = db.query(Dish).join(Restaurant).filter(Restaurant.is_open.is_(True))
             if city:
                 query = query.filter(func.lower(Restaurant.city) == city.lower())
@@ -589,12 +739,15 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
             if max_spice is not None:
                 query = query.filter(Dish.spice_level <= int(max_spice))
             rows = [
-                d for d in query.order_by(Dish.rating.desc().nullslast()).limit(100).all()
+                d for d in query.order_by(Dish.rating.desc().nullslast()).limit(150).all()
                 if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])
             ]
             results = []
-            for d in rows[:12]:
+            for d in rows:
                 restaurant = db.get(Restaurant, d.restaurant_id)
+                eta, distance_km = compute_eta_minutes(d.prep_minutes, restaurant, address)
+                if max_eta is not None and eta > int(max_eta):
+                    continue
                 results.append({
                     "dish_id": d.id,
                     "name": d.name,
@@ -605,11 +758,15 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
                     "spice_level": d.spice_level,
                     "allergens": d.allergens or [],
                     "prep_minutes": d.prep_minutes,
+                    "eta_minutes": eta,
+                    "distance_km": distance_km,
                     "restaurant_id": d.restaurant_id,
                     "restaurant": restaurant.name if restaurant else "",
                     "cuisine": restaurant.cuisine if restaurant else "",
                     "city": restaurant.city if restaurant else "",
                 })
+                if len(results) >= 12:
+                    break
             return results
 
         def tool_get_menu(args: dict):
@@ -669,6 +826,7 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
             order = db.get(Order, oid)
             if not order or order.user_id != user.id:
                 raise HTTPException(404, "Order not found")
+            advance_order_status(db, order)
             return {
                 "order_id": order.id,
                 "status": order.status,
@@ -692,9 +850,11 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
             "cancel_order": tool_cancel_order,
         }
         try:
+            enriched_profile = profile_payload(user)
+            enriched_profile.update(user_order_preferences(db, user))
             return run_gemini_chat(
                 message=payload.message,
-                user_profile=profile_payload(user),
+                user_profile=enriched_profile,
                 tool_handlers=handlers,
                 previous_interaction_id=payload.previous_interaction_id,
             )
@@ -786,7 +946,7 @@ def mcp_endpoint(
         return {"jsonrpc": "2.0", "id": request_id, "result": {}}
     if method == "tools/list":
         tools = [
-            ("search_restaurants", "Search safe restaurants and dishes.", {"type": "object", "properties": {"city": {"type": "string"}, "cuisine": {"type": "string"}, "query": {"type": "string"}, "budget": {"type": "number"}}}),
+            ("search_restaurants", "Search safe restaurants and dishes.", {"type": "object", "properties": {"city": {"type": "string"}, "cuisine": {"type": "string"}, "query": {"type": "string"}, "budget": {"type": "number"}, "jain_only": {"type": "boolean"}, "max_spice": {"type": "integer"}, "max_eta": {"type": "integer"}}}),
             ("get_menu", "Get a restaurant menu.", {"type": "object", "properties": {"restaurant_id": {"type": "string"}}, "required": ["restaurant_id"]}),
             ("add_to_cart", "Add a dish to the authenticated cart.", {"type": "object", "properties": {"dish_id": {"type": "string"}, "quantity": {"type": "integer"}}, "required": ["dish_id"]}),
             ("view_cart", "View the authenticated user's cart.", {"type": "object", "properties": {}}),
@@ -809,6 +969,10 @@ def mcp_endpoint(
                 cuisine = args.get("cuisine")
                 dish_query = args.get("query")
                 budget = args.get("budget")
+                jain_only = bool(args.get("jain_only"))
+                max_spice = args.get("max_spice")
+                max_eta = args.get("max_eta")
+                address = default_address_for(db, user)
                 query = db.query(Dish).join(Restaurant).filter(Restaurant.is_open.is_(True))
                 if city:
                     query = query.filter(func.lower(Restaurant.city) == city.lower())
@@ -816,13 +980,29 @@ def mcp_endpoint(
                     query = query.filter(func.lower(Restaurant.cuisine) == cuisine.lower())
                 if dish_query:
                     query = query.filter(func.lower(Dish.name).contains(dish_query.lower()))
-                if budget:
-                    query = query.filter(Dish.price <= budget)
-                rows = [d for d in query.limit(100).all() if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])]
-                result = [{
-                    "dish_id": d.id, "name": d.name, "price": d.price,
-                    "restaurant_id": d.restaurant_id, "restaurant": db.get(Restaurant, d.restaurant_id).name
-                } for d in rows[:20]]
+                if budget is not None:
+                    query = query.filter(Dish.price <= float(budget))
+                if jain_only:
+                    query = query.filter(Dish.jain_friendly.is_(True), Dish.veg_type == "veg")
+                if max_spice is not None:
+                    query = query.filter(Dish.spice_level <= int(max_spice))
+                result = []
+                for d in query.limit(150).all():
+                    if not (diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])):
+                        continue
+                    restaurant = db.get(Restaurant, d.restaurant_id)
+                    eta, distance_km = compute_eta_minutes(d.prep_minutes, restaurant, address)
+                    if max_eta is not None and eta > int(max_eta):
+                        continue
+                    result.append({
+                        "dish_id": d.id, "name": d.name, "price": d.price,
+                        "veg_type": d.veg_type, "jain_friendly": d.jain_friendly,
+                        "spice_level": d.spice_level, "allergens": d.allergens or [],
+                        "eta_minutes": eta, "distance_km": distance_km,
+                        "restaurant_id": d.restaurant_id, "restaurant": restaurant.name if restaurant else "",
+                    })
+                    if len(result) >= 20:
+                        break
             elif name == "get_menu":
                 rid = args["restaurant_id"]
                 result = [d for d in db.query(Dish).filter(Dish.restaurant_id == rid).all() if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])]

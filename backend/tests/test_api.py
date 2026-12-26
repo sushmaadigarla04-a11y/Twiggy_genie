@@ -86,9 +86,27 @@ def test_eval_token_enforces_profile():
         "diet": "jain", "allergens": ["gluten"], "city": "Mumbai", "budget": 400
     })
     assert response.status_code == 200
-    profile = response.json()["user"]
+    body = response.json()
+    assert body["token"]
+    assert body["token"] == body["access_token"]
+    profile = body["user"]
     assert profile["diet"] == "jain"
     assert profile["allergens"] == ["gluten"]
+
+    second = client.post("/api/eval/token", json={
+        "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "budget": 300
+    })
+    assert second.status_code == 200
+    assert second.json()["user"]["id"] != profile["id"]
+
+
+def test_veg_diet_excludes_egg_and_nonveg():
+    from backend.main import diet_allowed
+    from backend.models import Dish
+    assert diet_allowed(Dish(veg_type="veg", jain_friendly=False), "veg") is True
+    assert diet_allowed(Dish(veg_type="egg", jain_friendly=False), "veg") is False
+    assert diet_allowed(Dish(veg_type="nonveg", jain_friendly=False), "veg") is False
+    assert diet_allowed(Dish(veg_type="egg", jain_friendly=False), "eggetarian") is True
 
 
 def test_mcp_search_filters_dishes_by_name():

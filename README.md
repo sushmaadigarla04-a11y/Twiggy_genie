@@ -92,15 +92,17 @@ Example MCP client configuration:
 }
 ```
 
-## Authentication
+## Authentication & Test Token (for automated MCP tests)
 
-Signup and login return JWT bearer tokens. Evaluation tokens accept a profile:
+Signup and login return JWT bearer tokens. For automated testing, `POST /api/eval/token` **creates a fresh user** with the given profile and returns `{"token": "...", "access_token": "...", "token_type": "bearer", "user": {...}}` usable directly as the `Authorization: Bearer <token>` header for `/mcp`:
 
-```json
-{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}
+```bash
+curl -X POST https://twiggy-genie-backend-957f.onrender.com/api/eval/token \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
 ```
 
-User carts and orders are scoped to the authenticated user. Confirmation IDs expire after ten minutes and may be used only once.
+User carts and orders are scoped to the authenticated user. Confirmation IDs expire after ten minutes and may be used only once. Orders progress automatically through `PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED` (configurable via `ORDER_STAGE_SECONDS`, default `20`s), and can also be stepped manually with `POST /api/orders/{order_id}/advance`.
 
 ## Safety behavior
 
