@@ -959,3 +959,54 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   .exploreHeader{background:linear-gradient(145deg,#fff0cf 0%,#e2f5e9 58%,#e6f5f8 100%)}
 }
 .exploreHeader{background:radial-gradient(circle at 92% 18%,rgba(255,255,255,.58) 0 8%,transparent 8.2%),linear-gradient(112deg,#fff0cf 0%,#e2f5e9 52%,#e6f5f8 100%)}
+
+/* Profile page layout & card redesign (fixes cascade bug overriding responsive breakpoints) */
+.pageTitle.profilePageTitle{max-width:1244px;margin:0 auto;padding:42px 28px 20px;box-sizing:border-box}
+.profileLayout{max-width:1244px;width:100%;margin:0 auto;padding:8px 28px 80px;box-sizing:border-box;display:grid;grid-template-columns:208px minmax(0,1fr) 310px;gap:24px;align-items:start}
+.profileLayout>*{min-width:0}
+.profileNav{position:sticky;top:88px;display:flex;flex-direction:column;gap:6px;padding:6px 0}
+.profileNav>a{padding:11px 14px;border-radius:11px;font-size:13px;font-weight:600;gap:10px}
+.profileCard.profileCardEnhanced{padding:30px 32px;border-radius:18px;border:1px solid #eedfd4;border-top:4px solid #ec7f51;background:#fff;box-shadow:0 12px 34px rgba(34,48,39,.055)}
+.profileCardHeader{padding-bottom:18px;margin-bottom:20px;border-bottom:1px solid #f1ece6}
+.profileCardHeader h2{font:700 22px/1.25 Manrope,sans-serif;letter-spacing:-.5px;margin:8px 0 8px}
+.profileCardHeader p{color:var(--muted);font-size:13px;line-height:1.55;margin:0}
+.profileFieldGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:16px}
+.profileFieldGrid>label{display:flex;flex-direction:column;gap:7px;margin:0;font-size:12px;font-weight:700;color:#2c352f;min-width:0}
+.profileCardEnhanced input:not([type=checkbox]):not([type=range]),.profileCardEnhanced select{height:44px;border:1px solid #e3e2da;border-radius:10px;padding:0 13px;font-size:14px;background:#fcfcf9;transition:border-color .15s,box-shadow .15s,background .15s;width:100%;box-sizing:border-box}
+.profileCardEnhanced input:not([type=checkbox]):not([type=range]):focus,.profileCardEnhanced select:focus{background:#fff;border-color:#e68c67;box-shadow:0 0 0 3px rgba(236,127,81,.14);outline:none}
+.profileCardEnhanced input:disabled{background:#f4f3ee;color:#6f756b;cursor:not-allowed}
+.budgetField{margin:20px 0 18px;padding:16px 18px;border-radius:12px;background:#faf8f4;border:1px solid #efe9e0}
+.budgetHeader{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;font-size:12px;font-weight:700;color:#2c352f}
+.budgetHeader .rangeValue{margin-left:0;padding:4px 11px;border-radius:999px;background:#e7f4ee;color:#166d53;font-size:13px;font-weight:700}
+.budgetField input[type=range]{width:100%;height:6px;accent-color:#1c7a5f;cursor:pointer;margin:0}
+.rangeScale{display:flex;justify-content:space-between;margin-top:8px;font-size:11px;color:#8a8f85}
+.allergenFieldset{border:0;border-top:1px solid #f1ece6;padding:18px 0 0;margin:20px 0 0}
+.allergenFieldset legend{padding:0 8px 0 0;font-size:12px;font-weight:700;color:#2c352f}
+.allergenGrid{display:flex;flex-wrap:wrap;gap:9px;margin-top:12px}
+.allergenFieldset label.allergenChip{position:relative;display:inline-flex;align-items:center;gap:6px;margin:0;padding:8px 14px;border-radius:999px;border:1px solid #e2e1d9;background:#fff;color:#4f564d;font-size:12px;font-weight:600;text-transform:capitalize;cursor:pointer;transition:all .16s ease;user-select:none}
+.allergenFieldset label.allergenChip input{position:absolute;opacity:0;pointer-events:none;width:0;height:0}
+.allergenFieldset label.allergenChip:hover{border-color:#d8b39c;background:#fff9f4}
+.allergenFieldset label.allergenChip.active{border-color:#1c7a5f;background:#e7f4ee;color:#145b46;box-shadow:0 2px 8px rgba(28,122,95,.12)}
+.profileCardFooter{display:flex;align-items:center;flex-wrap:wrap;gap:14px;margin-top:24px;padding-top:20px;border-top:1px solid #f1ece6}
+.profileCardFooter .button{min-height:44px;padding:0 22px;border-radius:11px;font-size:13px;font-weight:700}
+.profileCardFooter .formSuccess{margin:0;padding:8px 14px;border-radius:10px;background:#eaf6ef;color:#166d53;font-size:12px;font-weight:600;display:inline-flex;align-items:center;gap:6px}
+.addressBook.addressBookEnhanced{padding:26px;border-radius:18px;border:1px solid #e8e9e1;background:#fff;box-shadow:0 12px 34px rgba(34,48,39,.045)}
+.addressBookEnhanced h2{font:700 20px/1.25 Manrope,sans-serif;margin:8px 0 16px}
+.emptyAddressNote{font-size:12px;line-height:1.55;color:var(--muted);margin:0 0 16px;padding:14px;border-radius:11px;background:#f8f7f2;border:1px dashed #e1dfd5}
+.addressBookEnhanced .savedAddress{border-radius:12px;padding:13px;margin-bottom:12px;border:1px solid #ecebe4;background:#fcfcf9}
+.addressBookEnhanced .addAddressForm.vertical{gap:10px;margin-top:14px}
+.addressBookEnhanced .addAddressForm.vertical input,.addressBookEnhanced .addAddressForm.vertical select{height:42px;border-radius:10px;font-size:13px;width:100%;box-sizing:border-box}
+.addressBookEnhanced .addAddressForm.vertical .button{height:42px;width:100%;justify-content:center;border-radius:10px;font-size:13px}
+@media(max-width:1120px){
+  .profileLayout{grid-template-columns:190px minmax(0,1fr);gap:20px}
+  .addressBook.addressBookEnhanced{grid-column:2}
+}
+@media(max-width:860px){
+  .pageTitle.profilePageTitle{padding:32px 20px 14px}
+  .profileLayout{grid-template-columns:1fr;padding:8px 20px 56px;gap:16px}
+  .profileNav{position:static;flex-direction:row;overflow-x:auto;white-space:nowrap;padding:0 0 4px}
+  .profileNav>a{flex:none;font-size:12px;padding:9px 13px}
+  .addressBook.addressBookEnhanced{grid-column:1}
+  .profileCard.profileCardEnhanced{padding:22px 20px}
+  .profileFieldGrid{grid-template-columns:1fr;gap:14px}
+}
