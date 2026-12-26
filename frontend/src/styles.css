@@ -323,6 +323,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .assistantHeader>div:nth-of-type(2){display:flex;flex-direction:column;gap:3px}.assistantHeader>div:nth-of-type(2)>b{font:700 11px Manrope,sans-serif}.assistantHeader>div:nth-of-type(2)>span{font-size:8px;color:#738072;display:flex;align-items:center;gap:5px}.assistantHeader>div:nth-of-type(2)>span i{width:6px;height:6px;border-radius:50%;background:#56a579}
 .sidebarToggle{display:none}
 .assistantCartButton{margin-left:auto;display:flex;align-items:center;gap:7px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:#fff;color:#5a6257;font:inherit;font-size:9px;cursor:pointer}.assistantCartButton:disabled{opacity:.55;cursor:not-allowed}.assistantCartButton b{min-width:17px;height:17px;border-radius:50%;display:grid;place-items:center;background:#e9f2e9;color:var(--green)}
+.assistantHeaderControls{margin-left:auto;display:flex;align-items:center;gap:8px}.assistantHeaderControls .assistantCartButton{margin-left:0}
+.composerActions{display:flex;align-items:center;gap:6px}
+.composerFooter button.voiceButton{background:#f4f4ee;color:#556052;border:1px solid #e1e3d9}
+.composerFooter button.voiceButton.listening{background:#ef6c35;color:#fff;border-color:#ef6c35;animation:pulseVoice 1.2s ease-in-out infinite}
+@keyframes pulseVoice{0%,100%{transform:scale(1)}50%{transform:scale(1.07)}}
 .conversation{overflow:auto;display:flex;flex-direction:column}
 .welcomePanel{max-width:590px;margin:auto;padding:28px 24px;display:flex;flex-direction:column;align-items:center;text-align:center}
 .welcomeOrb{width:55px;height:55px;margin-bottom:16px;border-radius:19px;background:#e7f0e5;color:var(--green);display:grid;place-items:center}
