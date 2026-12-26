@@ -19,19 +19,28 @@ def test_health():
 
 def test_startup_auto_create_tables_can_be_disabled(monkeypatch):
     create_all_calls = []
+    seed_calls = []
     monkeypatch.setattr(
         Base.metadata,
         "create_all",
         lambda **kwargs: create_all_calls.append(kwargs),
     )
+    monkeypatch.setattr(
+        "backend.main.seed_if_empty",
+        lambda: seed_calls.append(True),
+    )
 
     monkeypatch.delenv("AUTO_CREATE_TABLES", raising=False)
+    monkeypatch.delenv("AUTO_SEED_IF_EMPTY", raising=False)
     startup()
     assert len(create_all_calls) == 1
+    assert len(seed_calls) == 1
 
     monkeypatch.setenv("AUTO_CREATE_TABLES", "false")
+    monkeypatch.setenv("AUTO_SEED_IF_EMPTY", "false")
     startup()
     assert len(create_all_calls) == 1
+    assert len(seed_calls) == 1
 
 
 def test_signup_login_and_profile():

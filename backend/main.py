@@ -13,6 +13,7 @@ from jose import jwt, JWTError
 from passlib.hash import pbkdf2_sha256
 
 from backend.database import engine, SessionLocal
+from backend.import_data import seed_if_empty
 from backend.models import (
     Base, User, Address, Restaurant, Dish, Cart, CartItem, Order, OrderItem,
     OrderEvent, Confirmation, Conversation
@@ -201,6 +202,11 @@ def startup():
         raise ValueError("AUTO_CREATE_TABLES must be 'true' or 'false'")
     if auto_create_tables == "true":
         Base.metadata.create_all(bind=engine)
+    auto_seed_if_empty = os.getenv("AUTO_SEED_IF_EMPTY", "true").strip().lower()
+    if auto_seed_if_empty not in {"true", "false"}:
+        raise ValueError("AUTO_SEED_IF_EMPTY must be 'true' or 'false'")
+    if auto_seed_if_empty == "true":
+        seed_if_empty()
 
 
 @app.get("/api/health")
