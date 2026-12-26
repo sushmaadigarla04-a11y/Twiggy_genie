@@ -27,7 +27,7 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 
 The dataset import is for a fresh database only. It replaces restaurant, dish, and sample-intent rows. If this is an existing local database whose schema was created by the app before the initial Alembic migration was added, verify that it already has the current tables and run `python -m alembic stamp head` once instead of `upgrade head`.
 
-API docs: http://127.0.0.1:8000/docs
+API docs: http://https://twiggy-genie-backend-957f.onrender.com/docs
 
 Frontend:
 
