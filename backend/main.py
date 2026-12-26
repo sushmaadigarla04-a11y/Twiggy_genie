@@ -218,6 +218,49 @@ def user_order_preferences(db: Session, user: User) -> dict:
     return {"favorite_restaurants": fav_restaurants, "usual_dishes": fav_dishes}
 
 
+def _normalize_food_query(raw: str) -> str:
+    text = str(raw or "").lower().strip()
+    typos = {
+        "biriyani": "biryani",
+        "briyani": "biryani",
+        "birani": "biryani",
+        "byriani": "biryani",
+        "chiken": "chicken",
+        "chickn": "chicken",
+        "panir": "paneer",
+        "panner": "paneer",
+        "dossa": "dosa",
+        "dosai": "dosa",
+        "idly": "idli",
+        "uttappam": "uttapam",
+        "chole": "chana",
+        "rotti": "roti",
+        "naans": "naan",
+    }
+    words = [typos.get(w, w) for w in text.replace("-", " ").split() if w]
+    return " ".join(words)
+
+
+def _apply_dish_query(query, dish_query: Optional[str]):
+    if not dish_query:
+        return query
+    normalized = _normalize_food_query(dish_query)
+    if not normalized:
+        return query
+    tokens = [t for t in normalized.split() if len(t) >= 2]
+    if not tokens:
+        return query
+    for token in tokens:
+        query = query.filter(
+            or_(
+                func.lower(Dish.name).contains(token),
+                func.lower(Restaurant.name).contains(token),
+                func.lower(Restaurant.cuisine).contains(token),
+            )
+        )
+    return query
+
+
 def diet_allowed(dish: Dish, diet: str):
     diet = (diet or "veg").lower()
     if diet in {"veg", "vegetarian"}:
@@ -734,14 +777,7 @@ def _build_chat_tool_handlers(db: Session, user: User):
             query = query.filter(func.lower(Restaurant.city) == city.lower())
         if cuisine:
             query = query.filter(func.lower(Restaurant.cuisine) == str(cuisine).lower())
-        if dish_query:
-            term = str(dish_query).lower()
-            query = query.filter(
-                or_(
-                    func.lower(Dish.name).contains(term),
-                    func.lower(Restaurant.name).contains(term),
-                )
-            )
+        query = _apply_dish_query(query, dish_query)
         if budget is not None:
             query = query.filter(Dish.price <= float(budget))
         if jain_only:
@@ -1043,8 +1079,7 @@ def mcp_endpoint(
                     query = query.filter(func.lower(Restaurant.city) == city.lower())
                 if cuisine:
                     query = query.filter(func.lower(Restaurant.cuisine) == cuisine.lower())
-                if dish_query:
-                    query = query.filter(func.lower(Dish.name).contains(dish_query.lower()))
+                query = _apply_dish_query(query, dish_query)
                 if budget is not None:
                     query = query.filter(Dish.price <= float(budget))
                 if jain_only:

@@ -320,6 +320,10 @@ function ChatPage(){
               else streamedTrace=[...streamedTrace,data]
               const snapshot=[...streamedTrace]
               setMessages(prev=>prev.map((msg,idx)=>idx===placeholderIndex?{...msg,trace:snapshot}:msg))
+            }else if(evName==='cart'){
+              setCart(data)
+              setPendingPreview(null)
+              setLargeConfirm('')
             }else if(evName==='delta'&&typeof data.text==='string'){
               streamedText+=data.text
               const txt=streamedText
