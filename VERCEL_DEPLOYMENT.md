@@ -1,6 +1,18 @@
 # Vercel deployment guide
 
-This setup uses Vercel for the React/Vite SPA, Render for the long-running FastAPI and MCP services, and Neon PostgreSQL. No service is deployed by this guide, and no public URL is assumed.
+This setup uses Vercel for the React/Vite SPA, Render for the FastAPI and MCP services, and Neon PostgreSQL.
+
+## Current live deployment
+
+| Service | URL |
+| --- | --- |
+| Frontend (Vercel) | https://twiggy-genie-frontend-theta.vercel.app |
+| Chat with Genie | https://twiggy-genie-frontend-theta.vercel.app/chat |
+| Explore Restaurants | https://twiggy-genie-frontend-theta.vercel.app/restaurants |
+| Backend API (Render) | https://twiggy-genie-backend-957f.onrender.com |
+| API Docs (Swagger UI) | https://twiggy-genie-backend-957f.onrender.com/docs |
+| Health Check | https://twiggy-genie-backend-957f.onrender.com/api/health |
+| GitHub Repository | https://github.com/sushmaadigarla04-a11y/Twiggy_genie |
 
 ## Why this architecture
 
@@ -50,8 +62,11 @@ Configure these environment variables in Render's private environment settings:
 | `DATABASE_URL` | Neon pooled PostgreSQL URL with TLS |
 | `JWT_SECRET` | Long, random, unique production signing secret |
 | `EVAL_SECRET` | Long, random, unique secret if the evaluation-token endpoint is used |
-| `CORS_ORIGINS` | Comma-separated exact browser origins, e.g. `https://<your-vercel-project>.vercel.app,https://<your-custom-domain>` |
+| `CORS_ORIGINS` | Comma-separated exact browser origins, e.g. `https://twiggy-genie-frontend-theta.vercel.app` |
 | `AUTO_CREATE_TABLES` | `false`; production schema is managed by Alembic |
+| `AUTO_SEED_IF_EMPTY` | `true` (default) to populate an empty catalog once without deleting existing rows, or `false` to disable |
+| `GEMINI_API_KEY` | Google AI Studio API key to enable Gemini chat on `/api/chat` (private backend env only) |
+| `GEMINI_MODEL` | Optional model override (defaults to `gemini-helium`) |
 
 Never use `*` for `CORS_ORIGINS` while credentials are enabled. Add each Vercel preview origin explicitly if previews need API access.
 
@@ -90,7 +105,7 @@ Add this environment variable to the Vercel **Production** environment (and Prev
 
 | Variable | Value |
 | --- | --- |
-| `VITE_API_BASE_URL` | The API service origin, e.g. `https://<your-api-service>.onrender.com` |
+| `VITE_API_BASE_URL` | The API service origin, e.g. `https://twiggy-genie-backend-957f.onrender.com` |
 
 Use the origin only, without a trailing slash or API path. `VITE_API_BASE_URL` is compiled into the public frontend bundle; it must never contain a secret. The frontend retains `http://127.0.0.1:8000` as its local fallback, and the previous `VITE_API_URL` name remains a compatibility fallback.
 
@@ -98,7 +113,7 @@ Use the origin only, without a trailing slash or API path. `VITE_API_BASE_URL` i
 
 ## Gemini API status
 
-No Gemini client or `GEMINI_API_KEY` usage exists in the current backend; chat currently uses deterministic logic. If Gemini integration is added later, store `GEMINI_API_KEY` only in the backend service's private environment settings (Render/Railway), never in Vercel or any `VITE_*` variable. Adding the environment variable alone does not enable Gemini.
+Gemini is integrated in `backend/gemini_agent.py` using the official `google-genai` SDK and the Interactions API (`gemini-helium` by default, configurable via `GEMINI_MODEL`). Store `GEMINI_API_KEY` only in Render's private backend environment settings — never in Vercel or any `VITE_*` variable. If `GEMINI_API_KEY` is unset or an API call fails, `/api/chat` falls back cleanly to deterministic logic. Check `https://twiggy-genie-backend-957f.onrender.com/api/health` to confirm `"ai": {"enabled": true, "provider": "gemini"}`.
 
 ## Local development and verification
 

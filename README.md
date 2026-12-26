@@ -1,10 +1,21 @@
 # Twiggy Genie
 
-Twiggy Genie is a full-stack AI-assisted food ordering platform backed by PostgreSQL. It includes restaurant discovery, authenticated carts and checkout, order tracking, a deterministic Genie assistant fallback, and an official MCP Streamable HTTP server.
+Twiggy Genie is a full-stack AI-assisted food ordering platform backed by PostgreSQL. It includes restaurant discovery, authenticated carts and checkout, order tracking, a Gemini-powered Genie assistant (with deterministic fallback), and an official MCP Streamable HTTP server.
+
+## Live Deployment
+
+- **Frontend (Vercel):** https://twiggy-genie-frontend-theta.vercel.app
+- **Chat with Genie (Gemini):** https://twiggy-genie-frontend-theta.vercel.app/chat
+- **Explore Restaurants:** https://twiggy-genie-frontend-theta.vercel.app/restaurants
+- **Backend API (Render):** https://twiggy-genie-backend-957f.onrender.com
+- **API Docs (Swagger UI):** https://twiggy-genie-backend-957f.onrender.com/docs
+- **Health Check:** https://twiggy-genie-backend-957f.onrender.com/api/health
+- **GitHub Repository:** https://github.com/sushmaadigarla04-a11y/Twiggy_genie
 
 ## Technology
 
-- FastAPI, SQLAlchemy, PostgreSQL, Pydantic, JWT
+- FastAPI, SQLAlchemy, PostgreSQL (Neon), Pydantic, JWT
+- Google Gemini API (`google-genai`, Interactions API, `gemini-helium`) with tool calling and deterministic fallback
 - Official Python MCP SDK 1.x, Streamable HTTP, bearer authentication
 - React, Vite, TypeScript, Lucide icons
 - pytest and Alembic
@@ -21,13 +32,14 @@ PostgreSQL database settings are read from the existing `.env` file. Do not comm
 
 ```powershell
 python -m alembic upgrade head
-python backend\import_data.py
+python -m backend.import_data
 python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-The dataset import is for a fresh database only. It replaces restaurant, dish, and sample-intent rows. If this is an existing local database whose schema was created by the app before the initial Alembic migration was added, verify that it already has the current tables and run `python -m alembic stamp head` once instead of `upgrade head`.
+The dataset import is for a fresh database only. It replaces restaurant, dish, and sample-intent rows. On startup, the backend also runs an automatic, non-destructive seed when the catalog tables are empty (`AUTO_SEED_IF_EMPTY=true`). If this is an existing local database whose schema was created by the app before the initial Alembic migration was added, verify that it already has the current tables and run `python -m alembic stamp head` once instead of `upgrade head`.
 
-API docs: https://twiggy-genie-backend-957f.onrender.com/docs
+Local API docs: http://127.0.0.1:8000/docs  
+Live API docs: https://twiggy-genie-backend-957f.onrender.com/docs
 
 Frontend:
 
@@ -37,7 +49,8 @@ npm.cmd install
 npm.cmd run dev
 ```
 
-Website: http://localhost:5173
+Local website: http://localhost:5173  
+Live website: https://twiggy-genie-frontend-theta.vercel.app
 
 ## Production deployment
 
@@ -116,4 +129,4 @@ The evaluation script runs the existing 40 intents and writes `evaluation_report
 
 ## Environment variables
 
-The existing `.env` requires `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD`. Optional variables are `JWT_SECRET`, `EVAL_SECRET`, and future LLM provider credentials. API keys must never be committed.
+The existing `.env` requires `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, and `DB_PASSWORD` (or `DATABASE_URL` in production). Optional variables are `GEMINI_API_KEY`, `GEMINI_MODEL` (defaults to `gemini-helium`), `JWT_SECRET`, `EVAL_SECRET`, `CORS_ORIGINS`, `AUTO_CREATE_TABLES`, and `AUTO_SEED_IF_EMPTY`. API keys must never be committed or placed in frontend `VITE_*` variables.
