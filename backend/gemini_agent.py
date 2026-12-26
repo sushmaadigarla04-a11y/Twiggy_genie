@@ -6,7 +6,7 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_GEMINI_MODEL = "gemini-helium"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 MAX_TOOL_ROUNDS = 4
 GEMINI_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "25000"))
 
@@ -259,7 +259,6 @@ def run_gemini_chat(
             "input": input_payload,
             "system_instruction": system_instruction,
             "tools": GEMINI_TOOLS,
-            "generation_config": {"thinking_level": "low"},
         }
         if prev_id:
             kwargs["previous_interaction_id"] = prev_id
@@ -385,7 +384,6 @@ def stream_gemini_chat(
             "input": input_payload,
             "system_instruction": system_instruction,
             "tools": GEMINI_TOOLS,
-            "generation_config": {"thinking_level": "low"},
             "stream": True,
         }
         if prev_id:
