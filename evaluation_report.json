@@ -1,0 +1,10 @@
+{
+  "intents_evaluated": 40,
+  "task_success_rate": 1.0,
+  "dietary_constraint_violations": 0,
+  "allergen_constraint_violations": 0,
+  "budget_violations": 0,
+  "average_tool_calls": 1.0,
+  "average_latency_seconds": 0.0298,
+  "estimated_llm_cost_usd": 0.0
+}

@@ -1,0 +1,12 @@
+fastapi>=0.116,<1
+uvicorn[standard]>=0.35
+sqlalchemy>=2.0
+psycopg[binary]>=3.2
+python-dotenv>=1.0
+pydantic[email]>=2.11
+python-jose[cryptography]>=3.5
+passlib>=1.7
+alembic>=1.16
+mcp==1.26.0
+pytest>=8.4
+httpx>=0.28
