@@ -465,11 +465,15 @@ def search(
         query = query.filter(Restaurant.is_open.is_(True))
     address = default_address_for(db, user)
     rows = query.limit(150).all()
+    restaurant_ids = {dish.restaurant_id for dish in rows}
+    restaurant_map = {
+        r.id: r for r in db.query(Restaurant).filter(Restaurant.id.in_(restaurant_ids)).all()
+    } if restaurant_ids else {}
     results = []
     for dish in rows:
         if not (diet_allowed(dish, user.diet) and allergen_allowed(dish, user.allergens or [])):
             continue
-        restaurant = db.get(Restaurant, dish.restaurant_id)
+        restaurant = restaurant_map.get(dish.restaurant_id)
         eta, distance_km = compute_eta_minutes(dish.prep_minutes, restaurant, address)
         if max_eta is not None and eta > max_eta:
             continue
@@ -748,9 +752,13 @@ def _build_chat_tool_handlers(db: Session, user: User):
             d for d in query.order_by(Dish.rating.desc().nullslast()).limit(150).all()
             if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])
         ]
+        restaurant_ids = {d.restaurant_id for d in rows}
+        restaurant_map = {
+            r.id: r for r in db.query(Restaurant).filter(Restaurant.id.in_(restaurant_ids)).all()
+        } if restaurant_ids else {}
         results = []
         for d in rows:
-            restaurant = db.get(Restaurant, d.restaurant_id)
+            restaurant = restaurant_map.get(d.restaurant_id)
             eta, distance_km = compute_eta_minutes(d.prep_minutes, restaurant, address)
             if max_eta is not None and eta > int(max_eta):
                 continue
@@ -1060,11 +1068,16 @@ def mcp_endpoint(
                     query = query.filter(Dish.jain_friendly.is_(True), Dish.veg_type == "veg")
                 if max_spice is not None:
                     query = query.filter(Dish.spice_level <= int(max_spice))
+                raw_rows = query.limit(150).all()
+                restaurant_ids = {d.restaurant_id for d in raw_rows}
+                restaurant_map = {
+                    r.id: r for r in db.query(Restaurant).filter(Restaurant.id.in_(restaurant_ids)).all()
+                } if restaurant_ids else {}
                 result = []
-                for d in query.limit(150).all():
+                for d in raw_rows:
                     if not (diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])):
                         continue
-                    restaurant = db.get(Restaurant, d.restaurant_id)
+                    restaurant = restaurant_map.get(d.restaurant_id)
                     eta, distance_km = compute_eta_minutes(d.prep_minutes, restaurant, address)
                     if max_eta is not None and eta > int(max_eta):
                         continue

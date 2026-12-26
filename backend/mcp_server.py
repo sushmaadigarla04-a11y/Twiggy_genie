@@ -167,11 +167,15 @@ def search_restaurants(
             dish_rows = dish_rows.filter(Restaurant.is_open.is_(True))
         address = db.query(Address).filter(Address.user_id == user.id).order_by(Address.is_default.desc()).first()
         rows = dish_rows.limit(150).all()
+        restaurant_ids = {dish.restaurant_id for dish in rows}
+        restaurant_map = {
+            r.id: r for r in db.query(Restaurant).filter(Restaurant.id.in_(restaurant_ids)).all()
+        } if restaurant_ids else {}
         safe = []
         for dish in rows:
             if not allowed(dish, user, override_diet=diet):
                 continue
-            restaurant = db.get(Restaurant, dish.restaurant_id)
+            restaurant = restaurant_map.get(dish.restaurant_id)
             eta, dist_km = eta_minutes(dish.prep_minutes, restaurant, address)
             if max_eta is not None and eta > max_eta:
                 continue

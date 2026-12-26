@@ -7,7 +7,8 @@ from typing import Any, Callable, Dict, Iterator, List, Optional
 logger = logging.getLogger(__name__)
 
 DEFAULT_GEMINI_MODEL = "gemini-helium"
-MAX_TOOL_ROUNDS = 6
+MAX_TOOL_ROUNDS = 4
+GEMINI_TIMEOUT_MS = int(os.getenv("GEMINI_TIMEOUT_MS", "25000"))
 
 GEMINI_TOOLS: List[Dict[str, Any]] = [
     {
@@ -250,7 +251,7 @@ def run_gemini_chat(
 
     model = get_gemini_model()
     system_instruction = _build_system_instruction(user_profile)
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": GEMINI_TIMEOUT_MS})
 
     def create_interaction(input_payload: Any, prev_id: Optional[str]):
         kwargs: Dict[str, Any] = {
@@ -258,6 +259,7 @@ def run_gemini_chat(
             "input": input_payload,
             "system_instruction": system_instruction,
             "tools": GEMINI_TOOLS,
+            "generation_config": {"thinking_level": "low"},
         }
         if prev_id:
             kwargs["previous_interaction_id"] = prev_id
@@ -375,7 +377,7 @@ def stream_gemini_chat(
 
     model = get_gemini_model()
     system_instruction = _build_system_instruction(user_profile)
-    client = genai.Client(api_key=api_key)
+    client = genai.Client(api_key=api_key, http_options={"timeout": GEMINI_TIMEOUT_MS})
 
     def create_stream(input_payload: Any, prev_id: Optional[str]):
         kwargs: Dict[str, Any] = {
@@ -383,6 +385,7 @@ def stream_gemini_chat(
             "input": input_payload,
             "system_instruction": system_instruction,
             "tools": GEMINI_TOOLS,
+            "generation_config": {"thinking_level": "low"},
             "stream": True,
         }
         if prev_id:
