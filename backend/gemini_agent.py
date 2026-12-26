@@ -263,6 +263,7 @@ def _dedupe_options(result: List[Dict[str, Any]], limit: int = 6) -> List[Dict[s
                 "name": name,
                 "price": item["price"],
                 "restaurant": restaurant,
+                "cuisine": item.get("cuisine") or "",
             }
         )
         if len(options) >= limit:
@@ -359,12 +360,15 @@ def run_gemini_chat(
                     elif isinstance(result, dict) and "items" in result and isinstance(result["items"], list):
                         entry["result_count"] = len(result["items"])
 
-                    if name in {"search_restaurants", "get_menu"} and isinstance(result, list) and result:
+                    if name == "search_restaurants" and isinstance(result, list) and result:
+                        options = _dedupe_options(result)
+                    elif name == "get_menu" and isinstance(result, list) and result:
                         options = _dedupe_options(result)
                     elif name in {"add_to_cart", "view_cart"} and isinstance(result, dict) and "items" in result:
                         cart_state = result
                     elif name == "preview_order" and isinstance(result, dict) and "confirmation_id" in result:
                         preview_state = result
+                        options = None
                     elif name == "track_order" and isinstance(result, dict) and "order_id" in result:
                         order_state = result
                 except Exception as exc:
@@ -617,6 +621,7 @@ def stream_gemini_chat(
                         yield {"event": "cart", "data": result}
                     elif name == "preview_order" and isinstance(result, dict) and "confirmation_id" in result:
                         preview_state = result
+                        options = None
                     elif name == "track_order" and isinstance(result, dict) and "order_id" in result:
                         order_state = result
                 except Exception as exc:
