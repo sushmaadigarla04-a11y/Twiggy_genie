@@ -1,3 +1,4 @@
+import logging
 import os
 import math
 import uuid
@@ -13,6 +14,7 @@ from jose import jwt, JWTError
 from passlib.hash import pbkdf2_sha256
 
 from backend.database import engine, SessionLocal
+from backend.gemini_agent import gemini_status, is_gemini_configured, run_gemini_chat
 from backend.import_data import seed_if_empty
 from backend.models import (
     Base, User, Address, Restaurant, Dish, Cart, CartItem, Order, OrderItem,
@@ -88,6 +90,7 @@ class CartQuantityIn(BaseModel):
 
 class ChatIn(BaseModel):
     message: str = Field(min_length=1, max_length=2000)
+    previous_interaction_id: Optional[str] = None
 
 
 def get_db():
@@ -212,7 +215,7 @@ def startup():
 @app.get("/api/health")
 def health(db: Session = Depends(get_db)):
     db.execute(func.now())
-    return {"status": "ok", "database": "connected"}
+    return {"status": "ok", "database": "connected", "ai": gemini_status()}
 
 
 @app.post("/api/auth/signup")
@@ -558,6 +561,146 @@ def stream_order(order_id: str, user: User = Depends(current_user), db: Session 
 
 @app.post("/api/chat")
 def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depends(get_db)):
+    if is_gemini_configured():
+        def tool_search_restaurants(args: dict):
+            city = (args.get("city") or user.city or "Bengaluru").strip()
+            cuisine = args.get("cuisine")
+            dish_query = args.get("query")
+            budget = args.get("budget")
+            jain_only = bool(args.get("jain_only"))
+            max_spice = args.get("max_spice")
+            query = db.query(Dish).join(Restaurant).filter(Restaurant.is_open.is_(True))
+            if city:
+                query = query.filter(func.lower(Restaurant.city) == city.lower())
+            if cuisine:
+                query = query.filter(func.lower(Restaurant.cuisine) == str(cuisine).lower())
+            if dish_query:
+                term = str(dish_query).lower()
+                query = query.filter(
+                    or_(
+                        func.lower(Dish.name).contains(term),
+                        func.lower(Restaurant.name).contains(term),
+                    )
+                )
+            if budget is not None:
+                query = query.filter(Dish.price <= float(budget))
+            if jain_only:
+                query = query.filter(Dish.jain_friendly.is_(True), Dish.veg_type == "veg")
+            if max_spice is not None:
+                query = query.filter(Dish.spice_level <= int(max_spice))
+            rows = [
+                d for d in query.order_by(Dish.rating.desc().nullslast()).limit(100).all()
+                if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])
+            ]
+            results = []
+            for d in rows[:12]:
+                restaurant = db.get(Restaurant, d.restaurant_id)
+                results.append({
+                    "dish_id": d.id,
+                    "name": d.name,
+                    "price": d.price,
+                    "rating": d.rating,
+                    "veg_type": d.veg_type,
+                    "jain_friendly": d.jain_friendly,
+                    "spice_level": d.spice_level,
+                    "allergens": d.allergens or [],
+                    "prep_minutes": d.prep_minutes,
+                    "restaurant_id": d.restaurant_id,
+                    "restaurant": restaurant.name if restaurant else "",
+                    "cuisine": restaurant.cuisine if restaurant else "",
+                    "city": restaurant.city if restaurant else "",
+                })
+            return results
+
+        def tool_get_menu(args: dict):
+            rid = str(args.get("restaurant_id") or "")
+            restaurant = db.get(Restaurant, rid)
+            if not restaurant:
+                raise HTTPException(404, "Restaurant not found")
+            rows = [
+                d for d in db.query(Dish).filter(Dish.restaurant_id == rid).order_by(Dish.rating.desc().nullslast()).all()
+                if diet_allowed(d, user.diet) and allergen_allowed(d, user.allergens or [])
+            ]
+            return [
+                {
+                    "dish_id": d.id,
+                    "name": d.name,
+                    "price": d.price,
+                    "veg_type": d.veg_type,
+                    "jain_friendly": d.jain_friendly,
+                    "spice_level": d.spice_level,
+                    "allergens": d.allergens or [],
+                    "rating": d.rating,
+                    "prep_minutes": d.prep_minutes,
+                    "restaurant_id": restaurant.id,
+                    "restaurant": restaurant.name,
+                }
+                for d in rows[:25]
+            ]
+
+        def tool_add_to_cart(args: dict):
+            dish_id = str(args.get("dish_id") or "")
+            quantity = max(1, min(20, int(args.get("quantity") or 1)))
+            return add_cart_item(CartItemIn(dish_id=dish_id, quantity=quantity), user, db)
+
+        def tool_view_cart(_args: dict):
+            return cart_payload(db, user)
+
+        def tool_preview_order(_args: dict):
+            return order_preview(user, db)
+
+        def tool_list_orders(_args: dict):
+            orders = db.query(Order).filter(Order.user_id == user.id).order_by(Order.created_at.desc()).limit(10).all()
+            out = []
+            for o in orders:
+                restaurant = db.get(Restaurant, o.restaurant_id)
+                out.append({
+                    "order_id": o.id,
+                    "status": o.status,
+                    "total": o.total,
+                    "estimated_delivery_minutes": o.estimated_delivery_minutes,
+                    "restaurant": restaurant.name if restaurant else "",
+                    "created_at": o.created_at.isoformat() if o.created_at else None,
+                })
+            return out
+
+        def tool_track_order(args: dict):
+            oid = str(args.get("order_id") or "")
+            order = db.get(Order, oid)
+            if not order or order.user_id != user.id:
+                raise HTTPException(404, "Order not found")
+            return {
+                "order_id": order.id,
+                "status": order.status,
+                "total": order.total,
+                "estimated_delivery_minutes": order.estimated_delivery_minutes,
+                "events": [{"status": e.status, "created_at": e.created_at.isoformat() if e.created_at else None} for e in order.events],
+            }
+
+        def tool_cancel_order(args: dict):
+            oid = str(args.get("order_id") or "")
+            return cancel_order(oid, user, db)
+
+        handlers = {
+            "search_restaurants": tool_search_restaurants,
+            "get_menu": tool_get_menu,
+            "add_to_cart": tool_add_to_cart,
+            "view_cart": tool_view_cart,
+            "preview_order": tool_preview_order,
+            "list_orders": tool_list_orders,
+            "track_order": tool_track_order,
+            "cancel_order": tool_cancel_order,
+        }
+        try:
+            return run_gemini_chat(
+                message=payload.message,
+                user_profile=profile_payload(user),
+                tool_handlers=handlers,
+                previous_interaction_id=payload.previous_interaction_id,
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Gemini chat failed; falling back to deterministic assistant")
+
     text = payload.message.lower()
     trace = []
     cart = cart_payload(db, user)
@@ -567,11 +710,11 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
         try:
             preview = order_preview(user, db)
             trace[-1]["status"] = "succeeded"
-            return {"reply": f"Here is the preview: ₹{preview['summary']['total']:.0f}. Please explicitly say 'confirm' to place the order.", "preview": preview, "tool_calls": trace}
+            return {"reply": f"Here is the preview: ₹{preview['summary']['total']:.0f}. Please explicitly say 'confirm' to place the order.", "preview": preview, "tool_calls": trace, "provider": "fallback"}
         except HTTPException as exc:
-            return {"reply": exc.detail, "tool_calls": trace}
+            return {"reply": exc.detail, "tool_calls": trace, "provider": "fallback"}
     if text.strip() in {"yes", "confirm", "place it", "confirm order"}:
-        return {"reply": "Please create an order preview first, then confirm it using the checkout confirmation ID.", "tool_calls": trace}
+        return {"reply": "Please create an order preview first, then confirm it using the checkout confirmation ID.", "tool_calls": trace, "provider": "fallback"}
     if "add " in text or "two " in text or " masala dosa" in text:
         dish = db.query(Dish).join(Restaurant).filter(
             func.lower(Dish.name).contains("masala dosa"),
@@ -583,9 +726,9 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
             try:
                 result = add_cart_item(CartItemIn(dish_id=dish.id, quantity=quantity), user, db)
                 trace[-1]["status"] = "succeeded"
-                return {"reply": f"Added {quantity} × {dish.name} to your cart.", "cart": result, "tool_calls": trace}
+                return {"reply": f"Added {quantity} × {dish.name} to your cart.", "cart": result, "tool_calls": trace, "provider": "fallback"}
             except HTTPException as exc:
-                return {"reply": exc.detail, "tool_calls": trace}
+                return {"reply": exc.detail, "tool_calls": trace, "provider": "fallback"}
 
     query = db.query(Dish).join(Restaurant).filter(func.lower(Restaurant.city) == (user.city or "bengaluru").lower())
     budget = None
@@ -607,12 +750,12 @@ def chat(payload: ChatIn, user: User = Depends(current_user), db: Session = Depe
     rows = [dish for dish in rows if diet_allowed(dish, user.diet) and allergen_allowed(dish, user.allergens or [])]
     trace.append({"tool": "search_restaurants", "status": "succeeded", "result_count": len(rows)})
     if not rows:
-        return {"reply": "I could not find an option that is safe for your diet and allergens. Try changing the cuisine or budget.", "tool_calls": trace}
+        return {"reply": "I could not find an option that is safe for your diet and allergens. Try changing the cuisine or budget.", "tool_calls": trace, "provider": "fallback"}
     options = []
     for dish in rows[:5]:
         restaurant = db.get(Restaurant, dish.restaurant_id)
         options.append({"dish_id": dish.id, "name": dish.name, "price": dish.price, "restaurant": restaurant.name})
-    return {"reply": "Here are safe options that match your preferences:", "options": options, "tool_calls": trace}
+    return {"reply": "Here are safe options that match your preferences:", "options": options, "tool_calls": trace, "provider": "fallback"}
 
 
 @app.post("/mcp")

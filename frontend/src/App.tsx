@@ -196,23 +196,25 @@ async function invokeMcp<T>(name:string,args:Record<string,unknown>={}):Promise<
 }
 const promptIdeas=['Find vegetarian food under ₹300','Show South Indian restaurants near me','Find Jain-friendly dishes','Order two masala dosas','Track my latest order']
 function ChatPage(){
-  type SavedConversation={id:string;title:string;messages:ChatMessage[];updatedAt:number}
+  type SavedConversation={id:string;title:string;messages:ChatMessage[];updatedAt:number;interactionId?:string}
   const [history,setHistory]=useState<SavedConversation[]>(()=>{try{return JSON.parse(localStorage.getItem('twiggy_chats')||'[]') as SavedConversation[]}catch{return []}})
   const [activeConversation,setActiveConversation]=useState(()=>localStorage.getItem('twiggy_active_chat')||'')
   const [messages,setMessages]=useState<ChatMessage[]>(()=>history.find(c=>c.id===localStorage.getItem('twiggy_active_chat'))?.messages||[])
+  const [interactionId,setInteractionId]=useState<string|undefined>(()=>history.find(c=>c.id===localStorage.getItem('twiggy_active_chat'))?.interactionId)
+  const [aiStatus,setAiStatus]=useState<{provider?:string;model?:string}|null>(null)
   const [text,setText]=useState('');const [loading,setLoading]=useState(false);const [cart,setCart]=useState<Cart|null>(null);const [historyOpen,setHistoryOpen]=useState(true);const [traceOpen,setTraceOpen]=useState<Record<number,boolean>>({});const [pendingPreview,setPendingPreview]=useState<ChatPreview|null>(()=>{const active=localStorage.getItem('twiggy_active_chat');return history.find(c=>c.id===active)?.messages.slice().reverse().find(m=>m.preview)?.preview||null});const [largeConfirm,setLargeConfirm]=useState('')
   const [endNode,setEndNode]=useState<HTMLDivElement|null>(null)
   async function refreshCart(){try{setCart(await api<Cart>('/api/cart'))}catch{setCart(null)}}
-  useEffect(()=>{void refreshCart()},[])
+  useEffect(()=>{void refreshCart();api<{ai?:{provider?:string;model?:string}}>('/api/health').then(r=>setAiStatus(r.ai||null)).catch(()=>null)},[])
   useEffect(()=>{endNode?.scrollIntoView({behavior:'smooth',block:'end'})},[messages,loading,endNode])
   useEffect(()=>{localStorage.setItem('twiggy_chats',JSON.stringify(history))},[history])
   useEffect(()=>{if(activeConversation)localStorage.setItem('twiggy_active_chat',activeConversation);else localStorage.removeItem('twiggy_active_chat')},[activeConversation])
   useEffect(()=>{
     if(!activeConversation||!messages.length)return
     const title=messages.find(m=>m.role==='user')?.text.slice(0,42)||'New conversation'
-    setHistory(prev=>[{id:activeConversation,title,messages,updatedAt:Date.now()},...prev.filter(c=>c.id!==activeConversation)].slice(0,20))
-  },[messages,activeConversation])
-  function openConversation(conversation:SavedConversation){setActiveConversation(conversation.id);setMessages(conversation.messages);setPendingPreview(conversation.messages.slice().reverse().find(m=>m.preview)?.preview||null);setLargeConfirm('');setTraceOpen({})}
+    setHistory(prev=>[{id:activeConversation,title,messages,updatedAt:Date.now(),interactionId},...prev.filter(c=>c.id!==activeConversation)].slice(0,20))
+  },[messages,activeConversation,interactionId])
+  function openConversation(conversation:SavedConversation){setActiveConversation(conversation.id);setMessages(conversation.messages);setInteractionId(conversation.interactionId);setPendingPreview(conversation.messages.slice().reverse().find(m=>m.preview)?.preview||null);setLargeConfirm('');setTraceOpen({})}
   async function addRecommendation(option:ChatOption){
     const quantity=option.quantity||1
     try{const result=await invokeMcp<Cart>('add_to_cart',{dish_id:option.dish_id,quantity});setCart(result);setPendingPreview(null);setLargeConfirm('');setMessages(m=>[...m,{role:'assistant',text:`Added ${quantity} × ${option.name} from ${option.restaurant} to your cart. Say “place my order” or use Review your order here to preview it and confirm in chat.`,trace:[{tool:'add_to_cart',status:'completed'}]}])}
@@ -230,59 +232,20 @@ function ChatPage(){
     const conversationId=activeConversation||crypto.randomUUID()
     setActiveConversation(conversationId);setText('');setMessages(m=>[...m,{role:'user',text:message}]);setLoading(true)
     try{
-      if(/\b(track|status|where is)\b.*\b(order|delivery)\b|\bmy latest order\b/i.test(message)){
-        const orders=await api<Order[]>('/api/orders')
-        const latest=orders[0]
-        if(!latest){setMessages(m=>[...m,{role:'assistant',text:'You do not have an order to track yet. I can help you find something to enjoy.'}]);return}
-        const status=await invokeMcp<{status:string;estimated_delivery_minutes:number}>('track_order',{order_id:latest.id})
-        setMessages(m=>[...m,{role:'assistant',text:`Your order from ${latest.restaurant.name} is ${status.status.toLowerCase().replaceAll('_',' ')}. ${status.status==='DELIVERED'?'It has been delivered.':`Estimated delivery: ${status.estimated_delivery_minutes} minutes.`}`,trace:[{tool:'track_order',status:'completed'}]}])
-        return
-      }
       if(pendingPreview&&isOrderConfirmation(message)){await confirmPreview(pendingPreview);return}
-      if(/\b(?:place (?:my )?order|checkout|preview (?:my )?order|review (?:my )?order|ready to order)\b/i.test(message)){
-        const preview=await invokeMcp<ChatPreview>('preview_order')
-        setPendingPreview(preview);setLargeConfirm('');setMessages(m=>[...m,{role:'assistant',text:'Here is your order preview. Nothing is placed until you confirm below.',trace:[{tool:'preview_order',status:'completed'}],preview}]);return
-      }
-      const selection=message.match(/\b(?:order|add|put|buy|get|have|choose|pick)\s+(?:the\s+)?(first|second|third|fourth|fifth|last|this|that|it|1st|2nd|3rd|4th|5th)\b/i)
-      if(selection){
-        const recentOptions=messages.slice().reverse().find(m=>m.role==='assistant'&&m.options?.length)?.options||[]
-        const labels:Record<string,number>={first:0,'1st':0,second:1,'2nd':1,third:2,'3rd':2,fourth:3,'4th':3,fifth:4,'5th':4,last:recentOptions.length-1}
-        const key=selection[1].toLowerCase()
-        const index=labels[key]??(recentOptions.length===1?0:-1)
-        if(index<0||!recentOptions[index]){setMessages(m=>[...m,{role:'assistant',text:recentOptions.length?'Which one should I add? Say the first, second, or third dish.':'I don’t have a recent dish list to choose from. Tell me the dish name and quantity.'}]);return}
-        const selectionRequest=parseOrderRequest(message)
-        const quantity=selectionRequest?.quantitySpecified?selectionRequest.quantity:recentOptions[index].quantity||1
-        if(quantity<1){setMessages(m=>[...m,{role:'assistant',text:'Please ask for at least one of a dish so I can add it to your cart.'}]);return}
-        if(quantity>20){setMessages(m=>[...m,{role:'assistant',text:'I can add up to 20 of one dish at a time. Tell me a smaller quantity and I’ll add it.'}]);return}
-        await addRecommendation({...recentOptions[index],quantity});return
-      }
-      const orderRequest=parseOrderRequest(message)
-      if(orderRequest){
-        if(orderRequest.quantity<1){setMessages(m=>[...m,{role:'assistant',text:'Please ask for at least one of a dish so I can add it to your cart.'}]);return}
-        if(orderRequest.quantity>20){setMessages(m=>[...m,{role:'assistant',text:'I can add up to 20 of one dish at a time. Tell me a smaller quantity and I’ll add it.'}]);return}
-        const profile=await api<{city:string}>('/api/auth/me')
-        const candidates=await invokeMcp<Array<{dish_id:string;name:string;price:number;restaurant_id:string;restaurant:string}>>('search_restaurants',{city:profile.city,query:orderRequest.query})
-        if(!candidates.length){setMessages(m=>[...m,{role:'assistant',text:`I couldn't find “${orderRequest.query}” on an open menu that fits your dietary preferences. Try another dish name.`,trace:[{tool:'search_restaurants',status:'no matching dishes',result_count:0}]}]);return}
-        const normalized=orderRequest.query.toLowerCase().replace(/[^a-z0-9 ]/g,'').trim()
-        const exact=candidates.filter(d=>d.name.toLowerCase().replace(/[^a-z0-9 ]/g,'').trim()===normalized)
-        const selected=exact.length===1?exact[0]:exact.length===0&&candidates.length===1?candidates[0]:null
-        if(!selected){setMessages(m=>[...m,{role:'assistant',text:`I found a few matches for “${orderRequest.query}”. Choose a dish below or say “the first one,” and I’ll add it to your cart.`,trace:[{tool:'search_restaurants',status:'completed',result_count:candidates.length}],options:candidates.slice(0,5).map(d=>({dish_id:d.dish_id,name:d.name,price:d.price,restaurant:d.restaurant,quantity:orderRequest.quantity}))}]);return}
-        const result=await invokeMcp<Cart>('add_to_cart',{dish_id:selected.dish_id,quantity:orderRequest.quantity})
-        setCart(result);setPendingPreview(null);setLargeConfirm('');setMessages(m=>[...m,{role:'assistant',text:`Added ${orderRequest.quantity} × ${selected.name} from ${selected.restaurant} to your cart. Say “place my order” or use Review your order here to preview it and confirm in chat.`,trace:[{tool:'search_restaurants',status:'completed',result_count:candidates.length},{tool:'add_to_cart',status:'completed'}]}]);return
-      }
-      const profile=await api<{city:string}>('/api/auth/me')
-      const cuisine=cuisines.find(value=>message.toLowerCase().includes(value.toLowerCase()))
-      const budget=message.match(/(?:under|below|max(?:imum)?)\s*₹?\s*(\d+)/i)?.[1]
-      const searchResult=await invokeMcp<Array<{dish_id:string;name:string;price:number;restaurant_id:string}>>('search_restaurants',{city:profile.city,cuisine,budget:budget?Number(budget):undefined})
-      const res=await api<{reply:string;tool_calls?:ChatMessage['trace'];options?:ChatOption[];cart?:Cart}>('/api/chat',{method:'POST',body:JSON.stringify({message})})
-      setMessages(m=>[...m,{role:'assistant',text:res.reply,trace:[{tool:'search_restaurants',status:'completed',result_count:searchResult.length}],options:res.options}])
+      const res=await api<{reply:string;tool_calls?:ChatMessage['trace'];options?:ChatOption[];cart?:Cart;preview?:ChatPreview;order?:ChatMessage['order'];interaction_id?:string;provider?:string;model?:string}>('/api/chat',{method:'POST',body:JSON.stringify({message,previous_interaction_id:interactionId})})
+      if(res.interaction_id)setInteractionId(res.interaction_id)
+      if(res.provider)setAiStatus({provider:res.provider,model:res.model})
+      if(res.preview){setPendingPreview(res.preview);setLargeConfirm('')}
+      else if(res.cart){setPendingPreview(null);setLargeConfirm('')}
+      setMessages(m=>[...m,{role:'assistant',text:res.reply,trace:res.tool_calls,options:res.options,preview:res.preview,order:res.order}])
       if(res.cart)setCart(res.cart);else await refreshCart()
     }
     catch(err){setMessages(m=>[...m,{role:'assistant',text:(err as Error).message}])}finally{setLoading(false)}
   }
   return <Layout><Protected><section className={`assistantShell ${historyOpen?'':'historyHidden'}`}>
-    <aside className={`assistantSidebar ${historyOpen?'':'sidebarCollapsed'}`}><div className="assistantSideTop"><div className="assistantBrand"><span className="assistantAvatar"><Sparkles size={18}/></span><div><b>Genie</b><small>Your food companion</small></div></div><button className="smallIconButton" onClick={()=>setHistoryOpen(v=>!v)} aria-label="Collapse sidebar"><ArrowLeft size={16}/></button></div><button className="newChatButton" onClick={()=>{setActiveConversation('');setMessages([]);setPendingPreview(null);setLargeConfirm('');setTraceOpen({})}}><Plus size={16}/> New conversation</button>{history.length>0&&<><span className="sideCaption">RECENT CONVERSATIONS</span><div className="conversationHistory">{history.map(conversation=><button className={activeConversation===conversation.id?'active':''} key={conversation.id} onClick={()=>openConversation(conversation)}><MessageCircle size={13}/><span>{conversation.title}</span></button>)}</div></>}<span className="sideCaption">QUICK PROMPTS</span><div className="promptList">{promptIdeas.map((idea,i)=><button key={idea} onClick={()=>void send(undefined,idea)}><span>{[<Leaf size={14}/>,<MapPin size={14}/>,<ShieldCheck size={14}/>,<UtensilsCrossed size={14}/>,<Truck size={14}/>][i]}</span>{idea}</button>)}</div><div className="sidebarBottom"><ShieldCheck size={15}/><span>Diet and allergen checks<br/>are built into your order.</span></div></aside>
-    <section className="assistantMain"><header className="assistantHeader"><button className="smallIconButton sidebarToggle" onClick={()=>setHistoryOpen(v=>!v)} aria-label="Toggle conversation sidebar"><Menu size={17}/></button><div className="assistantHeaderAvatar"><Sparkles size={16}/></div><div><b>Genie</b><span><i/> Ready when you are</span></div><button type="button" className="assistantCartButton" onClick={()=>void send(undefined,'place my order')} disabled={!cart?.items.length||loading}><ShoppingBag size={16}/><span>Review order</span>{cart?.items.length? <b>{cart.items.reduce((n,i)=>n+i.quantity,0)}</b>:null}</button></header>
+    <aside className={`assistantSidebar ${historyOpen?'':'sidebarCollapsed'}`}><div className="assistantSideTop"><div className="assistantBrand"><span className="assistantAvatar"><Sparkles size={18}/></span><div><b>Genie</b><small>Your food companion</small></div></div><button className="smallIconButton" onClick={()=>setHistoryOpen(v=>!v)} aria-label="Collapse sidebar"><ArrowLeft size={16}/></button></div><button className="newChatButton" onClick={()=>{setActiveConversation('');setMessages([]);setInteractionId(undefined);setPendingPreview(null);setLargeConfirm('');setTraceOpen({})}}><Plus size={16}/> New conversation</button>{history.length>0&&<><span className="sideCaption">RECENT CONVERSATIONS</span><div className="conversationHistory">{history.map(conversation=><button className={activeConversation===conversation.id?'active':''} key={conversation.id} onClick={()=>openConversation(conversation)}><MessageCircle size={13}/><span>{conversation.title}</span></button>)}</div></>}<span className="sideCaption">QUICK PROMPTS</span><div className="promptList">{promptIdeas.map((idea,i)=><button key={idea} onClick={()=>void send(undefined,idea)}><span>{[<Leaf size={14}/>,<MapPin size={14}/>,<ShieldCheck size={14}/>,<UtensilsCrossed size={14}/>,<Truck size={14}/>][i]}</span>{idea}</button>)}</div><div className="sidebarBottom"><ShieldCheck size={15}/><span>Diet and allergen checks<br/>are built into your order.</span></div></aside>
+    <section className="assistantMain"><header className="assistantHeader"><button className="smallIconButton sidebarToggle" onClick={()=>setHistoryOpen(v=>!v)} aria-label="Toggle conversation sidebar"><Menu size={17}/></button><div className="assistantHeaderAvatar"><Sparkles size={16}/></div><div><b>Genie</b><span><i/> {aiStatus?.provider==='gemini'?'Powered by Gemini':'Ready when you are'}</span></div><button type="button" className="assistantCartButton" onClick={()=>void send(undefined,'place my order')} disabled={!cart?.items.length||loading}><ShoppingBag size={16}/><span>Review order</span>{cart?.items.length? <b>{cart.items.reduce((n,i)=>n+i.quantity,0)}</b>:null}</button></header>
       <div className="conversation">
         {messages.length===0?<div className="welcomePanel"><span className="welcomeOrb"><Sparkles size={26}/></span><span className="eyebrow">YOUR AI FOOD COMPANION</span><h1>What are you<br/>craving today?</h1><p>Tell me what sounds good. I’ll search real menus and keep your preferences in mind.</p><div className="welcomePrompts">{promptIdeas.slice(0,4).map((idea,i)=><button key={idea} onClick={()=>void send(undefined,idea)}><span>{[<Leaf size={15}/>,<MapPin size={15}/>,<ShieldCheck size={15}/>,<UtensilsCrossed size={15}/>][i]}</span>{idea}<ArrowRight size={14}/></button>)}</div><small><ShieldCheck size={13}/> You review and confirm every order.</small></div>:<div className="messageList">{messages.map((m,i)=><article className={`chatMessage ${m.role}`} key={i}><div className="messageAvatar">{m.role==='assistant'?<Sparkles size={15}/>:<UserRound size={15}/>}</div><div className="messageContent"><span className="messageAuthor">{m.role==='assistant'?'Genie':'You'}</span><p>{m.text}</p>{m.options&&m.options.length>0&&<div className="chatRecommendations">{m.options.map(option=><div className="chatDishCard" key={option.dish_id}><FoodImage src={cuisinePhoto()} alt={option.name}/><div><b>{option.name}</b><span>{option.restaurant}</span><strong><Money value={option.price}/></strong></div><button title={`Add ${option.name} to cart`} onClick={()=>void addRecommendation(option)}><Plus size={15}/></button></div>)}</div>}{m.preview&&<div className="chatOrderCard"><div className="chatOrderTitle"><span><ShoppingBag size={15}/></span><div><b>Order preview</b><small>Review every item before confirming</small></div><BadgeCheck size={17}/></div><div className="chatPreviewItems">{m.preview.summary.items.map(item=><div key={item.dish_id}><span>{item.quantity} × {item.name}</span><b><Money value={item.line_total}/></b></div>)}</div><div className="chatPreviewTotal"><span>Total including delivery</span><b><Money value={m.preview.summary.total}/></b></div>{m.preview.summary.total>2000&&<p className="highValueNotice">Orders over ₹2,000 need one additional confirmation.</p>}<button className="button primary fullButton" onClick={()=>void confirmPreview(m.preview!)} disabled={loading}>{m.preview.summary.total>2000&&largeConfirm!==m.preview.confirmation_id?'Confirm once more':'Confirm and place order'} <ArrowRight size={14}/></button><small>Confirmation expires in {Math.ceil(m.preview.expires_in_seconds/60)} minutes.</small></div>}{m.order&&<div className="chatOrderCard orderPlacedCard"><span className="eyebrow">ORDER CONFIRMED</span><b>{m.order.order_id}</b><span><Money value={m.order.total}/> · {m.order.status}</span><Link to={`/orders/${m.order.order_id}`}>Track your order <ArrowRight size={14}/></Link></div>}{m.trace&&m.trace.length>0&&<div className="toolTrace"><button className="traceToggle" onClick={()=>setTraceOpen(v=>({...v,[i]:!v[i]}))}><span className="tracePulse"><Check size={12}/></span>{m.trace.length} MCP {m.trace.length===1?'tool':'tools'} executed <ChevronDown size={14} className={traceOpen[i]?'rotated':''}/></button>{traceOpen[i]&&<div className="traceDetails">{m.trace.map((t,j)=><div key={j}><span className="traceCheck"><Check size={11}/></span><code>{t.tool}</code><small>{t.status||'completed'}{t.result_count!==undefined?` · ${t.result_count} results`:''}</small></div>)}</div>}</div>}</div></article>)}{loading&&<article className="chatMessage assistant"><div className="messageAvatar"><Sparkles size={15}/></div><div className="messageContent"><span className="messageAuthor">Genie is thinking</span><div className="typingDots"><i/><i/><i/></div></div></article>}<div ref={setEndNode}/></div>}
       </div><form className="composer" onSubmit={e=>void send(e)}><textarea aria-label="Message Genie" rows={1} value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();void send()}}} placeholder="Tell Genie what you're in the mood for…"/><div className="composerFooter"><span><Sparkles size={13}/> Genie checks your preferences as it searches</span><button type="submit" disabled={loading||!text.trim()} aria-label="Send message"><Send size={17}/></button></div></form><div className="assistantDisclaimer">Genie can make mistakes. Check your order and confirm before checkout.</div>
