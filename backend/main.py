@@ -297,10 +297,19 @@ def cart_payload(db: Session, user: User):
     rows = db.query(CartItem).filter(CartItem.cart_id == cart.id).all()
     items = []
     subtotal = 0.0
+    restaurants_seen: dict[str, dict] = {}
     for row in rows:
         dish = db.get(Dish, row.dish_id)
         if not dish:
             continue
+        restaurant = db.get(Restaurant, dish.restaurant_id)
+        if restaurant:
+            restaurants_seen[restaurant.id] = {
+                "id": restaurant.id,
+                "name": restaurant.name,
+                "city": restaurant.city,
+                "cuisine": restaurant.cuisine,
+            }
         line = {
             "id": row.id,
             "dish_id": dish.id,
@@ -310,10 +319,21 @@ def cart_payload(db: Session, user: User):
             "line_total": round(dish.price * row.quantity, 2),
             "veg_type": dish.veg_type,
             "preparation_minutes": dish.prep_minutes,
+            "restaurant_id": restaurant.id if restaurant else dish.restaurant_id,
+            "restaurant_name": restaurant.name if restaurant else "",
+            "cuisine": restaurant.cuisine if restaurant else "",
         }
         subtotal += line["line_total"]
         items.append(line)
-    return {"cart_id": cart.id, "items": items, "subtotal": round(subtotal, 2), "delivery_fee": 49, "total": round(subtotal + 49, 2)}
+    active_restaurant = next(iter(restaurants_seen.values())) if len(restaurants_seen) == 1 else None
+    return {
+        "cart_id": cart.id,
+        "restaurant": active_restaurant,
+        "items": items,
+        "subtotal": round(subtotal, 2),
+        "delivery_fee": 49,
+        "total": round(subtotal + 49, 2),
+    }
 
 
 def profile_payload(user: User):
@@ -604,10 +624,21 @@ def order_preview(user: User = Depends(current_user), db: Session = Depends(get_
     )
     db.add(row)
     db.commit()
+    restaurant = db.get(Restaurant, restaurant_id)
+    address = default_address_for(db, user)
+    max_prep = max((item["preparation_minutes"] for item in cart["items"]), default=20)
+    eta, _ = compute_eta_minutes(max_prep, restaurant, address)
     return {
         "confirmation_id": confirmation_id,
         "expires_in_seconds": 600,
         "requires_extra_confirmation": cart["total"] > 2000,
+        "restaurant": {
+            "id": restaurant.id,
+            "name": restaurant.name,
+            "city": restaurant.city,
+            "cuisine": restaurant.cuisine,
+        } if restaurant else None,
+        "estimated_delivery_minutes": eta,
         "summary": cart,
     }
 

@@ -129,13 +129,23 @@ def cart_for(db: Session, user: User) -> dict:
     rows = db.query(CartItem).filter(CartItem.cart_id == cart.id).all()
     items = []
     subtotal = 0.0
+    restaurants_seen = {}
     for row in rows:
         dish = db.get(Dish, row.dish_id)
         if dish:
+            restaurant = db.get(Restaurant, dish.restaurant_id)
+            if restaurant:
+                restaurants_seen[restaurant.id] = {"id": restaurant.id, "name": restaurant.name, "city": restaurant.city}
             line_total = dish.price * row.quantity
             subtotal += line_total
-            items.append({"id": row.id, "dish_id": dish.id, "name": dish.name, "price": dish.price, "quantity": row.quantity, "line_total": line_total})
-    return {"cart_id": cart.id, "items": items, "subtotal": subtotal, "delivery_fee": 49, "total": subtotal + 49}
+            items.append({
+                "id": row.id, "dish_id": dish.id, "name": dish.name, "price": dish.price,
+                "quantity": row.quantity, "line_total": line_total,
+                "restaurant_id": dish.restaurant_id,
+                "restaurant_name": restaurant.name if restaurant else "",
+            })
+    active_restaurant = next(iter(restaurants_seen.values())) if len(restaurants_seen) == 1 else None
+    return {"cart_id": cart.id, "restaurant": active_restaurant, "items": items, "subtotal": subtotal, "delivery_fee": 49, "total": subtotal + 49}
 
 
 @mcp.tool(description="Search restaurants and dishes for the authenticated user's city and restrictions.")
@@ -274,10 +284,12 @@ def preview_order(context: Context = None) -> dict:
         db.add(Confirmation(id=confirmation_id, user_id=user.id, cart_snapshot=cart,
                             subtotal=cart["subtotal"], expires_at=datetime.now(timezone.utc) + timedelta(minutes=10)))
         db.commit()
+        restaurant_obj = db.get(Restaurant, next(iter(restaurant_ids)))
         return {
             "confirmation_id": confirmation_id,
             "expires_in_seconds": 600,
             "requires_extra_confirmation": cart["total"] > 2000,
+            "restaurant": {"id": restaurant_obj.id, "name": restaurant_obj.name, "city": restaurant_obj.city} if restaurant_obj else None,
             "summary": cart,
         }
     finally:
