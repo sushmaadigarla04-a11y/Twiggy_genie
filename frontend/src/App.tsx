@@ -102,7 +102,7 @@ function Home(){
       <div className="heroCopy"><div className="heroKicker"><span className="liveDot"/> A smarter way to eat well</div><h1>Good food.<br/>Great choices.<br/><em>Powered by AI.</em></h1><p className="heroLead">Tell Twiggy Genie what you’re craving. Your AI companion finds food that fits your taste and budget, builds your cart, and makes ordering effortless.</p>
         <form className="heroSearch" onSubmit={e=>{e.preventDefault();navigate(`/restaurants?q=${encodeURIComponent(q)}&city=${encodeURIComponent(city)}`)}}>
           <Search size={19}/><input aria-label="Search dishes or restaurants" value={q} onChange={e=>setQ(e.target.value)} placeholder="Try “paneer tikka under ₹300”"/><span className="searchDivider"/>
-          <label className="cityPicker"><MapPin size={15}/><select aria-label="Delivery city" value={city} onChange={e=>setCity(e.target.value)}>{cities.map(c=><option key={c}>{c}</option>)}</select><ChevronDown size={14}/></label><button type="submit" aria-label="Search"><ArrowRight size={18}/></button>
+          <label className="cityPicker"><MapPin size={15}/><select aria-label="Delivery city" value={city} onChange={e=>setCity(e.target.value)}>{cities.map(c=><option key={c}>{c}</option>)}</select></label><button type="submit" aria-label="Search"><ArrowRight size={18}/></button>
         </form><div className="heroLinks"><Link to="/chat"><Sparkles size={15}/> Chat with Genie</Link><span>·</span><Link to="/restaurants">Browse all restaurants</Link></div>
         <div className="heroSocial"><span className="heroSocialIcon"><ShieldCheck size={16}/></span><span>Real menus. <b>Your preferences, always considered.</b></span></div>
       </div>
